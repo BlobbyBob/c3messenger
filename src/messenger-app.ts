@@ -762,8 +762,11 @@ export class MessengerApp extends LitElement {
   private readonly handleOpenConversation = async (key: string): Promise<void> => {
     this.activeConversationKey = key;
     this.readStatus = "";
-    await this.updateComplete;
+    await this.markConversationMessagesRead(key);
+  };
 
+  private async markConversationMessagesRead(key: string): Promise<void> {
+    await this.updateComplete;
     const conversation = this.getConversations().find(
       ({ key: conversationKey }) => conversationKey === key,
     );
@@ -817,7 +820,7 @@ export class MessengerApp extends LitElement {
     } catch (error) {
       this.readStatus = errorMessage(error);
     }
-  };
+  }
 
   private readonly handleCloseConversation = (): void => {
     this.activeConversationKey = null;
@@ -998,6 +1001,10 @@ export class MessengerApp extends LitElement {
         } catch (error) {
           this.messagesStatus = `Messages loaded, but could not be saved for offline use: ${errorMessage(error)}`;
         }
+      }
+
+      if (this.activeConversationKey) {
+        await this.markConversationMessagesRead(this.activeConversationKey);
       }
     } catch (error) {
       this.messagesStatus =

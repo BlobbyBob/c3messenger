@@ -7,6 +7,7 @@ import {
   emptyMessageListResponse,
   forbiddenMessageResponse,
   requestUrlFromInput,
+  unprocessableMessageReadResponse,
 } from "./test-helpers";
 import { createBrowserMessageStore } from "./message-store";
 import { createBrowserTokenStore } from "./token-store";
@@ -464,6 +465,90 @@ describe("40C3 Messenger shell", () => {
     expect(root?.textContent).toContain("1 unread");
   });
 
+  it("marks newly visible received Messages as read when loading older history", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const receivedMessageId = "0f7d0b92-1660-4734-bdc2-af95b62001b9";
+    const markReadPayloads: unknown[] = [];
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.pathname.endsWith("/messages/read/")) {
+          markReadPayloads.push(JSON.parse(String(init?.body)));
+          return Response.json({ data: { updated_count: 1 } });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        const page = Number(url.searchParams.get("page") ?? 1);
+        return Response.json({
+          data:
+            page === 1
+              ? [
+                  createMessage(
+                    "8b5a1998-e310-4438-a9da-a270e422e520",
+                    "ada",
+                    "lin",
+                    "2026-12-21T15:00:00Z",
+                    "Sent",
+                    "Sent Message preview",
+                  ),
+                ]
+              : [
+                  createMessage(
+                    receivedMessageId,
+                    "lin",
+                    "ada",
+                    "2026-12-21T14:00:00Z",
+                    "Received",
+                    "Older received Message",
+                  ),
+                ],
+          pagination: { page_size: 1, page, total: 2 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Sent Message preview");
+    app.shadowRoot
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with lin"]',
+      )
+      ?.click();
+    await app.updateComplete;
+    expect(markReadPayloads).toHaveLength(0);
+
+    app.shadowRoot
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Load older messages"]',
+      )
+      ?.click();
+    await waitForText(app, "1 Message marked as read.");
+
+    expect(markReadPayloads).toEqual([
+      { message_ids: [receivedMessageId] },
+    ]);
+    expect(
+      app.shadowRoot?.querySelectorAll('ul[aria-label="Messages with lin"] > li'),
+    ).toHaveLength(2);
+  });
+
   it("explains an unprocessable read request in the open conversation", async () => {
     const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({ databaseName });
@@ -484,20 +569,7 @@ describe("40C3 Messenger shell", () => {
         }
         if (url.pathname.endsWith("/messages/read/")) {
           readRequestCount += 1;
-          return Response.json(
-            {
-              errors: [
-                {
-                  status: "error",
-                  code: "invalid_input",
-                  title: "Unprocessable Content",
-                  detail: "The Message IDs could not be processed.",
-                  source: null,
-                },
-              ],
-            },
-            { status: 422 },
-          );
+          return unprocessableMessageReadResponse();
         }
         if (url.searchParams.get("pageSize") === "1") {
           return emptyMessageListResponse();

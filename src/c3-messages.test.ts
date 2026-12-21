@@ -2,7 +2,10 @@ import { describe, expect, it } from "bun:test";
 import { C3ApiError } from "./c3-auth";
 import { createC3MessageClient } from "./c3-messages";
 import { createC3Transport } from "./c3-transport";
-import { requestUrlFromInput } from "./test-helpers";
+import {
+  requestUrlFromInput,
+  unprocessableMessageReadResponse,
+} from "./test-helpers";
 
 describe("C3 messages", () => {
   it("sends a message with an API subject derived from its body", async () => {
@@ -216,21 +219,7 @@ describe("C3 messages", () => {
     const client = createC3MessageClient(
       createC3Transport({
         baseUrl: "https://api.c3.test/",
-        fetchImpl: async () =>
-          Response.json(
-            {
-              errors: [
-                {
-                  status: "error",
-                  code: "invalid_input",
-                  title: "Unprocessable Content",
-                  detail: "The Message IDs could not be processed.",
-                  source: null,
-                },
-              ],
-            },
-            { status: 422 },
-          ),
+        fetchImpl: async () => unprocessableMessageReadResponse(),
       }),
     );
 

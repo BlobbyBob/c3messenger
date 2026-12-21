@@ -31,3 +31,20 @@ export function forbiddenMessageResponse(): Response {
     { status: 403 },
   );
 }
+
+export function unprocessableMessageReadResponse(): Response {
+  return Response.json(
+    {
+      errors: [
+        {
+          status: "error",
+          code: "invalid_input",
+          title: "Unprocessable Content",
+          detail: "The Message IDs could not be processed.",
+          source: null,
+        },
+      ],
+    },
+    { status: 422 },
+  );
+}
