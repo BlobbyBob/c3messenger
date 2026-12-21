@@ -99,9 +99,7 @@ export function createC3MessageClient(
         },
         body: JSON.stringify({
           recipient_username: recipientUsername,
-          subject: Array.from(body.replace(/\s/g, " "))
-            .slice(0, 200)
-            .join(""),
+          subject: messageSubject(body),
           body,
         }),
       });
@@ -167,6 +165,10 @@ export function createC3MessageClient(
       return updatedCount;
     },
   };
+}
+
+export function messageSubject(body: string): string {
+  return Array.from(body.replace(/\s/g, " ")).slice(0, 200).join("");
 }
 
 function createMessageSendError(response: Response): C3ApiError {

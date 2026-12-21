@@ -10,12 +10,14 @@ import {
   unprocessableMessageReadResponse,
 } from "./test-helpers";
 import { createBrowserMessageStore } from "./message-store";
+import { createBrowserOutboxStore } from "./outbox-store";
 import { createBrowserTokenStore } from "./token-store";
 
 describe("40C3 Messenger shell", () => {
   afterEach(() => {
     document.body.replaceChildren();
     window.history.replaceState({}, "", window.location.href);
+    setNavigatorOnline(true);
   });
 
   it("provides a semantic message view and a skip link", async () => {
@@ -1679,6 +1681,9 @@ describe("40C3 Messenger shell", () => {
     app.authenticator = createC3Authenticator(transport);
     app.messageClient = createC3MessageClient(transport);
     app.messageStore = messageStore;
+    app.outboxStore = createBrowserOutboxStore({
+      databaseName: `${databaseName}-outbox`,
+    });
     app.tokenStore = tokenStore;
     document.body.append(app);
 
@@ -1736,6 +1741,216 @@ describe("40C3 Messenger shell", () => {
         'ul[aria-label="Recent Direct conversations"] > li > h3',
       )?.textContent?.trim(),
     ).toBe("lin");
+  });
+
+  it("restores an offline Message after reload and sends it when connectivity returns", async () => {
+    const databaseName = `40c3-messenger-offline-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    let online = true;
+    let sendCount = 0;
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        if (!online) throw new TypeError("Network unavailable.");
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.pathname.endsWith("/messages/") && init?.method === "POST") {
+          sendCount += 1;
+          const payload = JSON.parse(String(init.body));
+          return Response.json(
+            {
+              data: {
+                id: `sent-${sendCount}`,
+                timestamp: "2026-12-21T15:00:00Z",
+                subject: payload.subject,
+                body: payload.body,
+                sender: { username: "ada" },
+                recipient: { username: payload.recipient_username },
+              },
+            },
+            { status: 201 },
+          );
+        }
+        return emptyMessageListResponse();
+      },
+    });
+    const createApp = () => {
+      const app = document.createElement("messenger-app");
+      app.authenticator = createC3Authenticator(transport);
+      app.messageClient = createC3MessageClient(transport);
+      app.messageStore = createBrowserMessageStore({
+        databaseName: `${databaseName}-messages`,
+      });
+      app.outboxStore = createBrowserOutboxStore({
+        databaseName: `${databaseName}-outbox`,
+      });
+      app.tokenStore = createBrowserTokenStore({ databaseName });
+      return app;
+    };
+
+    const firstPage = createApp();
+    document.body.append(firstPage);
+    await waitForText(firstPage, "Sending: Available");
+    await waitForMessageLoadingToFinish(firstPage);
+    firstPage.remove();
+
+    online = false;
+    setNavigatorOnline(false);
+    const offlinePage = createApp();
+    document.body.append(offlinePage);
+    await waitForText(offlinePage, "Compose a Message");
+
+    const recipient = offlinePage.shadowRoot?.querySelector<HTMLInputElement>(
+      'input[name="recipient_username"]',
+    );
+    const body = offlinePage.shadowRoot?.querySelector<HTMLTextAreaElement>(
+      'textarea[name="body"]',
+    );
+    const form = offlinePage.shadowRoot?.querySelector<HTMLFormElement>(
+      "form.message-form",
+    );
+    expect(recipient).not.toBeNull();
+    expect(body).not.toBeNull();
+    expect(form).not.toBeNull();
+    if (!recipient || !body || !form) return;
+
+    recipient.value = "lin";
+    body.value = "A Message composed offline";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await waitForText(offlinePage, "Queued");
+    expect(sendCount).toBe(0);
+    expect(
+      offlinePage.shadowRoot?.querySelector(
+        'ul[aria-label="Recent Direct conversations"]',
+      ),
+    ).toBeNull();
+    offlinePage.remove();
+
+    const reloadedPage = createApp();
+    document.body.append(reloadedPage);
+    await waitForText(reloadedPage, "A Message composed offline");
+    await waitForText(reloadedPage, "Queued");
+    expect(sendCount).toBe(0);
+    expect(
+      reloadedPage.shadowRoot?.querySelector(
+        'ul[aria-label="Recent Direct conversations"]',
+      ),
+    ).toBeNull();
+
+    online = true;
+    setNavigatorOnline(true);
+    window.dispatchEvent(new Event("online"));
+    await waitForText(reloadedPage, "Message sent to lin.");
+    expect(sendCount).toBe(1);
+    await expect(
+      createBrowserOutboxStore({
+        databaseName: `${databaseName}-outbox`,
+      }).list(),
+    ).resolves.toEqual([]);
+    expect(reloadedPage.shadowRoot?.textContent).toContain(
+      "A Message composed offline",
+    );
+    expect(
+      reloadedPage.shadowRoot?.querySelector(
+        'ul[aria-label="Recent Direct conversations"] > li > h3',
+      )?.textContent?.trim(),
+    ).toBe("lin");
+  });
+
+  it("shows uncertain delivery after a network failure and does not retry it after reload", async () => {
+    const databaseName = `40c3-messenger-uncertain-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    let sendCount = 0;
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.pathname.endsWith("/messages/") && init?.method === "POST") {
+          sendCount += 1;
+          if (sendCount === 1) throw new TypeError("Network unavailable.");
+          return Response.json(
+            {
+              data: {
+                id: "should-not-be-sent-again",
+                timestamp: "2026-12-21T15:00:00Z",
+                subject: "Hello Lin",
+                body: "Hello Lin",
+                sender: { username: "ada" },
+                recipient: { username: "lin" },
+              },
+            },
+            { status: 201 },
+          );
+        }
+        return emptyMessageListResponse();
+      },
+    });
+    const createApp = () => {
+      const app = document.createElement("messenger-app");
+      app.authenticator = createC3Authenticator(transport);
+      app.messageClient = createC3MessageClient(transport);
+      app.outboxStore = createBrowserOutboxStore({
+        databaseName: `${databaseName}-outbox`,
+      });
+      app.tokenStore = createBrowserTokenStore({ databaseName });
+      return app;
+    };
+
+    const app = createApp();
+    document.body.append(app);
+    await waitForText(app, "Sending: Available");
+    await waitForMessageLoadingToFinish(app);
+    const recipient = app.shadowRoot?.querySelector<HTMLInputElement>(
+      'input[name="recipient_username"]',
+    );
+    const body = app.shadowRoot?.querySelector<HTMLTextAreaElement>(
+      'textarea[name="body"]',
+    );
+    const form = app.shadowRoot?.querySelector<HTMLFormElement>(
+      "form.message-form",
+    );
+    expect(recipient).not.toBeNull();
+    expect(body).not.toBeNull();
+    expect(form).not.toBeNull();
+    if (!recipient || !body || !form) return;
+
+    recipient.value = "lin";
+    body.value = "Delivery may have succeeded";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await waitForText(app, "Delivery uncertain");
+    expect(sendCount).toBe(1);
+    app.remove();
+
+    const reloadedApp = createApp();
+    document.body.append(reloadedApp);
+    await waitForText(reloadedApp, "Delivery uncertain");
+    expect(sendCount).toBe(1);
+    await expect(
+      createBrowserOutboxStore({
+        databaseName: `${databaseName}-outbox`,
+      }).list(),
+    ).resolves.toEqual([
+      expect.objectContaining({ status: "uncertain" }),
+    ]);
   });
 
   it("shows each documented send failure without creating a Contact", async () => {
@@ -1801,6 +2016,9 @@ describe("40C3 Messenger shell", () => {
       const app = document.createElement("messenger-app");
       app.authenticator = createC3Authenticator(transport);
       app.messageClient = createC3MessageClient(transport);
+      app.outboxStore = createBrowserOutboxStore({
+        databaseName: `${databaseName}-outbox`,
+      });
       app.tokenStore = tokenStore;
       document.body.append(app);
 
@@ -1874,6 +2092,9 @@ describe("40C3 Messenger shell", () => {
     const app = document.createElement("messenger-app");
     app.authenticator = createC3Authenticator(transport);
     app.messageClient = createC3MessageClient(transport);
+    app.outboxStore = createBrowserOutboxStore({
+      databaseName: `${databaseName}-outbox`,
+    });
     app.tokenStore = tokenStore;
     document.body.append(app);
 
@@ -1999,7 +2220,15 @@ async function waitForMessageLoadingToFinish(
     ) {
       return;
     }
+
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   throw new Error("Timed out waiting for Messages to finish loading.");
+}
+
+function setNavigatorOnline(online: boolean): void {
+  Object.defineProperty(window.navigator, "onLine", {
+    configurable: true,
+    value: online,
+  });
 }

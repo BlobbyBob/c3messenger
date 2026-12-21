@@ -1,12 +1,17 @@
 import { openObjectStoreDatabase } from "./indexed-db";
+import type { C3AuthResult } from "./c3-auth";
+import { isRecord } from "./guards";
 
 const databaseVersion = 1;
 const objectStoreName = "credentials";
 const tokenKey = "api-token";
+const authResultKey = "last-known-auth-result";
 
 export interface TokenStore {
   getToken(): Promise<string | null>;
   saveToken(token: string): Promise<void>;
+  getAuthResult(token: string): Promise<C3AuthResult | null>;
+  saveAuthResult(token: string, result: C3AuthResult): Promise<void>;
 }
 
 export interface BrowserTokenStoreOptions {
@@ -61,11 +66,102 @@ export function createBrowserTokenStore({
       });
     },
 
+    async getAuthResult(token) {
+      const db = await database;
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction(objectStoreName, "readonly");
+        const store = transaction.objectStore(objectStoreName);
+        const tokenRequest = store.get(tokenKey);
+        const authResultRequest = store.get(authResultKey);
+        let storedToken: unknown;
+        let value: unknown;
+
+        tokenRequest.onsuccess = () => {
+          storedToken = tokenRequest.result;
+        };
+        authResultRequest.onsuccess = () => {
+          value = authResultRequest.result;
+        };
+        tokenRequest.onerror = () => {
+          reject(
+            tokenRequest.error ??
+              new Error("Could not read saved account access."),
+          );
+        };
+        authResultRequest.onerror = () => {
+          reject(
+            authResultRequest.error ??
+              new Error("Could not read saved account access."),
+          );
+        };
+        transaction.oncomplete = () => {
+          if (storedToken !== token || value === undefined || value === null) {
+            resolve(null);
+          } else if (isC3AuthResult(value)) {
+            resolve(value);
+          } else {
+            reject(new Error("The saved account access is invalid."));
+          }
+        };
+        transaction.onerror = () => {
+          reject(
+            transaction.error ?? new Error("Could not read saved account access."),
+          );
+        };
+        transaction.onabort = () => {
+          reject(
+            transaction.error ?? new Error("Could not read saved account access."),
+          );
+        };
+      });
+    },
+
+    async saveAuthResult(token, result) {
+      if (!isC3AuthResult(result)) {
+        throw new Error("The account access result is invalid.");
+      }
+
+      const db = await database;
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(objectStoreName, "readwrite");
+        const store = transaction.objectStore(objectStoreName);
+        const request = store.get(tokenKey);
+        request.onsuccess = () => {
+          if (request.result !== token) {
+            reject(
+              new Error("Saved account access does not match the stored API token."),
+            );
+            transaction.abort();
+            return;
+          }
+          store.put(result, authResultKey);
+        };
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => {
+          reject(
+            transaction.error ?? new Error("Could not save account access."),
+          );
+        };
+        transaction.onabort = () => {
+          reject(
+            transaction.error ?? new Error("Could not save account access."),
+          );
+        };
+      });
+    },
+
     async saveToken(token) {
       const db = await database;
       await new Promise<void>((resolve, reject) => {
         const transaction = db.transaction(objectStoreName, "readwrite");
-        transaction.objectStore(objectStoreName).put(token, tokenKey);
+        const store = transaction.objectStore(objectStoreName);
+        const request = store.get(tokenKey);
+        request.onsuccess = () => {
+          if (request.result !== token) {
+            store.delete(authResultKey);
+          }
+          store.put(token, tokenKey);
+        };
         transaction.oncomplete = () => resolve();
         transaction.onerror = () => {
           reject(transaction.error ?? new Error("Could not save the API token."));
@@ -76,4 +172,13 @@ export function createBrowserTokenStore({
       });
     },
   };
+}
+
+function isC3AuthResult(value: unknown): value is C3AuthResult {
+  return (
+    isRecord(value) &&
+    (value.username === null || typeof value.username === "string") &&
+    typeof value.canReadMessages === "boolean" &&
+    typeof value.canSend === "boolean"
+  );
 }

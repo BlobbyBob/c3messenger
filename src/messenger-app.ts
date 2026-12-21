@@ -4,13 +4,24 @@ import {
   type C3AuthResult,
   type C3Authenticator,
 } from "./c3-auth";
-import type { C3MessageClient } from "./c3-messages";
+import {
+  messageSubject,
+  type C3Message,
+  type C3MessageClient,
+} from "./c3-messages";
+import { deliverQueuedMessages } from "./message-delivery";
+import { registerBackgroundMessageSync } from "./message-sync";
 import {
   createEmptyMessageCache,
   type CachedMessage,
   type MessageCache,
   type MessageStore,
 } from "./message-store";
+import {
+  type MessageOutbox,
+  type OutboxMessage,
+  type OutboxMessageStatus,
+} from "./outbox-store";
 import { isRecord } from "./guards";
 import type { TokenStore } from "./token-store";
 
@@ -28,7 +39,13 @@ interface DirectConversation {
   username: string | null;
   displayName: string;
   nickname: string;
-  messages: CachedMessage[];
+  messages: ConversationMessage[];
+}
+
+interface ConversationMessage extends CachedMessage {
+  deliveryStatus?: OutboxMessageStatus;
+  deliveryError?: string | null;
+  deliveryRetryAt?: number | null;
 }
 
 const conversationHistoryStateKey = "fortyC3MessengerConversationKey";
@@ -38,6 +55,7 @@ export class MessengerApp extends LitElement {
     authenticator: { attribute: false },
     messageClient: { attribute: false },
     messageStore: { attribute: false },
+    outboxStore: { attribute: false },
     tokenStore: { attribute: false },
     authResult: { state: true },
     statusMessage: { state: true },
@@ -49,6 +67,7 @@ export class MessengerApp extends LitElement {
     isSubmitting: { state: true },
     isSending: { state: true },
     sendStatus: { state: true },
+    outboxMessages: { state: true },
     activeConversationKey: { state: true },
     readStatus: { state: true },
   };
@@ -218,6 +237,11 @@ export class MessengerApp extends LitElement {
       overflow-wrap: anywhere;
     }
 
+    .delivery-status {
+      color: #4a5967;
+      font-size: 0.9rem;
+    }
+
     .unread-count {
       display: inline-block;
       margin-block-start: 0.5rem;
@@ -294,6 +318,7 @@ export class MessengerApp extends LitElement {
   declare authenticator: C3Authenticator | undefined;
   declare messageClient: C3MessageClient | undefined;
   declare messageStore: MessageStore | undefined;
+  declare outboxStore: MessageOutbox | undefined;
   declare tokenStore: TokenStore | undefined;
   declare private authResult: C3AuthResult | null;
   declare private statusMessage: string;
@@ -305,10 +330,14 @@ export class MessengerApp extends LitElement {
   declare private isSubmitting: boolean;
   declare private isSending: boolean;
   declare private sendStatus: string;
+  declare private outboxMessages: OutboxMessage[];
   declare private activeConversationKey: string | null;
   declare private readStatus: string;
   private activeToken: string | null;
   private historySyncGeneration: number;
+  private isFlushingOutbox: boolean;
+  private retryTimer: number | null;
+  private authNeedsRefresh: boolean;
 
   constructor() {
     super();
@@ -322,19 +351,35 @@ export class MessengerApp extends LitElement {
     this.isSubmitting = false;
     this.isSending = false;
     this.sendStatus = "";
+    this.outboxMessages = [];
     this.activeConversationKey = null;
     this.readStatus = "";
     this.activeToken = null;
     this.historySyncGeneration = 0;
+    this.isFlushingOutbox = false;
+    this.retryTimer = null;
+    this.authNeedsRefresh = false;
   }
 
   connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener("popstate", this.handlePopState);
+    window.addEventListener("online", this.handleResume);
+    window.addEventListener("pageshow", this.handleResume);
+    window.addEventListener("focus", this.handleResume);
+    document.addEventListener("visibilitychange", this.handlePageVisibility);
   }
 
   disconnectedCallback(): void {
     window.removeEventListener("popstate", this.handlePopState);
+    window.removeEventListener("online", this.handleResume);
+    window.removeEventListener("pageshow", this.handleResume);
+    window.removeEventListener("focus", this.handleResume);
+    document.removeEventListener("visibilitychange", this.handlePageVisibility);
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
     this.cancelHistorySync();
     super.disconnectedCallback();
   }
@@ -360,6 +405,14 @@ export class MessengerApp extends LitElement {
       }
     }
 
+    if (this.outboxStore) {
+      try {
+        this.outboxMessages = await this.outboxStore.recoverInterrupted();
+      } catch (error) {
+        this.sendStatus = `Queued Messages could not be loaded: ${errorMessage(error)}`;
+      }
+    }
+
     if (!this.authenticator || !this.tokenStore) return;
 
     try {
@@ -367,10 +420,33 @@ export class MessengerApp extends LitElement {
       if (!token || this.authResult) return;
 
       this.activeToken = token;
-      this.authResult = await this.authenticator.authenticate(token);
+      let authenticatedOnline = true;
+      try {
+        const authResult = await this.authenticator.authenticate(token);
+        await this.tokenStore.saveAuthResult(token, authResult);
+        this.authResult = authResult;
+        this.authNeedsRefresh = false;
+      } catch (error) {
+        if (window.navigator.onLine && error instanceof C3ApiError) throw error;
+        const savedAuthResult = await this.tokenStore.getAuthResult(token);
+        if (!savedAuthResult) throw error;
+        this.authResult = savedAuthResult;
+        authenticatedOnline = false;
+        this.authNeedsRefresh = true;
+        this.statusMessage = "Offline. Using saved account access.";
+        this.messagesStatus =
+          this.messageCache.messages.length > 0
+            ? "Could not refresh Messages. Showing saved Messages."
+            : "Offline. No saved Messages are available.";
+      }
+
       await this.useAuthenticatedAccount(this.authResult.username);
-      this.statusMessage = "Saved token validated.";
-      await this.loadRecentMessages();
+      if (authenticatedOnline) {
+        this.statusMessage = "Saved token validated.";
+        await this.loadRecentMessages();
+      }
+      await this.refreshOutboxFromStore();
+      if (window.navigator.onLine) void this.resumeOutbox();
     } catch (error) {
       this.statusMessage = errorMessage(error);
       if (this.activeToken && this.messageClient) {
@@ -386,6 +462,7 @@ export class MessengerApp extends LitElement {
 
   protected render() {
     const conversations = this.getConversations();
+    const queuedMessages = this.getPendingOutboxMessages();
     const activeConversation =
       conversations.find(
         ({ key }) => key === this.activeConversationKey,
@@ -443,6 +520,13 @@ export class MessengerApp extends LitElement {
                           >
                             <p><strong>${message.subject}</strong></p>
                             <p>${message.body}</p>
+                            ${message.deliveryStatus
+                              ? html`
+                                  <p class="delivery-status" role="status">
+                                    ${deliveryStatusLabel(message)}
+                                  </p>
+                                `
+                              : ""}
                             <time datetime=${message.timestamp}
                               >${message.timestamp}</time
                             >
@@ -493,6 +577,13 @@ export class MessengerApp extends LitElement {
                                     <p class="conversation-preview">
                                       ${latestMessage.body}
                                     </p>
+                                    ${latestMessage.deliveryStatus
+                                      ? html`
+                                          <p class="delivery-status" role="status">
+                                            ${deliveryStatusLabel(latestMessage)}
+                                          </p>
+                                        `
+                                      : ""}
                                   `
                                 : ""}
                               ${unreadCount > 0
@@ -565,6 +656,28 @@ export class MessengerApp extends LitElement {
                 : ""}
             </div>
           </section>
+          ${queuedMessages.length > 0
+            ? html`
+                    <section aria-labelledby="outgoing-heading">
+                      <h2 id="outgoing-heading">Outgoing Messages</h2>
+                      <ul aria-label="Outgoing Messages">
+                        ${queuedMessages.map(
+                          (message) => html`
+                            <li>
+                              <p><strong>To ${message.recipientUsername}</strong></p>
+                              <p>${message.body}</p>
+                              <p class="delivery-status" role="status">
+                                ${deliveryStatusLabel(
+                                  toConversationMessage(message),
+                                )}
+                              </p>
+                            </li>
+                          `,
+                        )}
+                      </ul>
+                    </section>
+                  `
+            : ""}
           ${this.authResult
             ? html`
                 <section aria-labelledby="composer-heading">
@@ -696,8 +809,10 @@ export class MessengerApp extends LitElement {
     try {
       const result = await this.authenticator.authenticate(token);
       await this.tokenStore.saveToken(token);
+      await this.tokenStore.saveAuthResult(token, result);
       this.cancelHistorySync();
       this.authResult = result;
+      this.authNeedsRefresh = false;
       this.activeToken = token;
       await this.useAuthenticatedAccount(result.username);
       this.statusMessage = "Token validated and saved.";
@@ -738,52 +853,280 @@ export class MessengerApp extends LitElement {
       this.sendStatus = "Message sending is not configured.";
       return;
     }
+    if (!this.outboxStore) {
+      this.sendStatus = "Message queue storage is not configured.";
+      return;
+    }
     if (!this.authResult?.canSend) {
       this.sendStatus = "Sending is currently unavailable.";
       return;
     }
+    if (this.isSending) {
+      this.sendStatus = "Wait for the Message send to finish before sending another.";
+      return;
+    }
 
     this.isSending = true;
-    this.sendStatus = "Sending Message…";
+    let messagePersisted = false;
     try {
-      const message = await this.messageClient.sendMessage(
-        this.activeToken,
-        recipient,
+      const queuedMessage: OutboxMessage = {
+        id: crypto.randomUUID(),
+        senderUsername: this.authResult.username,
+        recipientUsername: recipient,
         body,
-      );
-      const cachedMessage: CachedMessage = { ...message, direction: "sent" };
-      this.messageCache = {
-        ...this.messageCache,
-        messages: [
-          ...this.messageCache.messages,
-          cachedMessage,
-        ].sort(newestFirst),
-        page: Math.max(this.messageCache.page, 1),
-        total: this.messageCache.total + 1,
+        createdAt: new Date().toISOString(),
+        status: "queued",
+        nextAttemptAt: null,
+        attemptId: null,
+        error: null,
       };
-      this.sendStatus = `Message sent to ${recipient}.`;
-      form.reset();
+      this.sendStatus = "Queueing Message…";
+      await this.outboxStore.enqueue(queuedMessage);
+      messagePersisted = true;
+      this.outboxMessages = await this.outboxStore.list();
 
-      if (this.messageStore) {
-        try {
-          await this.messageStore.save(this.messageCache);
-        } catch (error) {
-          this.sendStatus = `Message sent to ${recipient}, but the conversation could not be saved for offline use: ${errorMessage(error)}`;
-        }
+      if (!window.navigator.onLine) {
+        this.sendStatus = `Message queued for ${recipient}; it will be sent when you are online.`;
+        form.reset();
+        await this.registerMessageSync();
+        this.scheduleOutboxRetry();
+        return;
       }
+
+      this.sendStatus = "Sending Message…";
+      const results = await deliverQueuedMessages({
+        outbox: this.outboxStore,
+        messageClient: this.messageClient,
+        token: this.activeToken,
+        username: this.authResult.username,
+      });
+      const result = results.find(({ id }) => id === queuedMessage.id);
+      const reconciliationError = await this.refreshOutboxFromStore();
+
+      if (result?.status === "accepted") {
+        if (!reconciliationError) {
+          this.sendStatus = `Message sent to ${recipient}.`;
+        }
+        form.reset();
+      } else if (result?.status === "failed") {
+        this.sendStatus = result.error ?? "The Message could not be sent.";
+        if (result.httpStatus === 503 && this.authResult) {
+          this.authResult = { ...this.authResult, canSend: false };
+        }
+      } else if (result?.status === "uncertain") {
+        this.sendStatus = result.error ?? "Delivery status is uncertain.";
+        form.reset();
+      } else if (result?.status === "rate-limited") {
+        this.sendStatus = result.error ?? "The Message was rate-limited.";
+        form.reset();
+      } else {
+        this.sendStatus = `Message queued for ${recipient}.`;
+        form.reset();
+      }
+
+      await this.registerMessageSync();
+      this.scheduleOutboxRetry();
     } catch (error) {
-      this.sendStatus = errorMessage(error);
-      if (
-        error instanceof C3ApiError &&
-        error.status === 503 &&
-        this.authResult
-      ) {
-        this.authResult = { ...this.authResult, canSend: false };
+      this.sendStatus = messagePersisted
+        ? `Message is stored locally, but delivery status could not be confirmed: ${errorMessage(error)}`
+        : `Message could not be queued: ${errorMessage(error)}`;
+      if (messagePersisted) {
+        try {
+          this.outboxMessages = await this.outboxStore.recoverInterrupted();
+        } catch (recoveryError) {
+          this.sendStatus += ` Outbox status could not be refreshed: ${errorMessage(recoveryError)}`;
+        }
       }
     } finally {
       this.isSending = false;
     }
   };
+
+  private readonly handleResume = (): void => {
+    void this.resumeOutbox();
+  };
+
+  private readonly handlePageVisibility = (): void => {
+    if (document.visibilityState === "visible") {
+      void this.resumeOutbox();
+    }
+  };
+
+  private async resumeOutbox(): Promise<void> {
+    if (
+      !this.outboxStore ||
+      !window.navigator.onLine ||
+      this.isSending ||
+      this.isFlushingOutbox
+    ) {
+      return;
+    }
+
+    this.isFlushingOutbox = true;
+    try {
+      if (!this.activeToken && this.tokenStore) {
+        this.activeToken = await this.tokenStore.getToken();
+      }
+      if (!this.activeToken) return;
+
+      if ((!this.authResult || this.authNeedsRefresh) && this.authenticator) {
+        const refreshedAuth = await this.authenticator.authenticate(
+          this.activeToken,
+        );
+        await this.tokenStore?.saveAuthResult(this.activeToken, refreshedAuth);
+        this.authResult = refreshedAuth;
+        this.authNeedsRefresh = false;
+        await this.useAuthenticatedAccount(refreshedAuth.username);
+      }
+
+      await this.refreshOutboxFromStore();
+      if (!this.authResult?.canSend || !this.messageClient) return;
+
+      const now = Date.now();
+      const pending = await this.outboxStore.list();
+      const hasEligibleMessage = pending.some(
+        (message) =>
+          message.senderUsername === this.authResult?.username &&
+          (message.status === "queued" ||
+            (message.status === "rate-limited" &&
+              message.nextAttemptAt !== null &&
+              message.nextAttemptAt <= now)),
+      );
+      if (!hasEligibleMessage) return;
+
+      this.isSending = true;
+      const results = await deliverQueuedMessages({
+        outbox: this.outboxStore,
+        messageClient: this.messageClient,
+        token: this.activeToken,
+        username: this.authResult.username,
+      });
+      const reconciliationError = await this.refreshOutboxFromStore();
+
+      for (const result of results) {
+        if (result.status === "accepted") {
+          const message = pending.find(({ id }) => id === result.id);
+          if (message && !reconciliationError) {
+            this.sendStatus = `Message sent to ${message.recipientUsername}.`;
+          }
+        } else if (result.error) {
+          this.sendStatus = result.error;
+          if (
+            result.status === "failed" &&
+            result.httpStatus === 503 &&
+            this.authResult
+          ) {
+            this.authResult = { ...this.authResult, canSend: false };
+          }
+        }
+      }
+
+      await this.registerMessageSync();
+    } catch (error) {
+      this.sendStatus = `Queued Messages could not be sent: ${errorMessage(error)}`;
+    } finally {
+      this.isSending = false;
+      this.isFlushingOutbox = false;
+      this.scheduleOutboxRetry();
+    }
+  }
+
+  private async refreshOutboxFromStore(): Promise<string | null> {
+    if (!this.outboxStore) return null;
+
+    const username = this.authResult?.username ?? this.messageCache.username;
+    const messages = await this.outboxStore.list();
+    let reconciliationError: string | null = null;
+    for (const queued of messages) {
+      if (queued.senderUsername !== username) continue;
+
+      if (queued.status === "accepted" && queued.acceptedMessage) {
+        const accepted: CachedMessage = {
+          ...queued.acceptedMessage,
+          direction: "sent",
+        };
+        const mergedMessages = mergeCachedMessages(
+          this.messageCache.messages,
+          [accepted],
+        );
+        const addedCount =
+          mergedMessages.length - this.messageCache.messages.length;
+        this.messageCache = {
+          ...this.messageCache,
+          messages: mergedMessages,
+          page: Math.max(this.messageCache.page, 1),
+          total: this.messageCache.total + addedCount,
+        };
+        if (this.messageStore) {
+          try {
+            await this.messageStore.save(this.messageCache);
+          } catch (error) {
+            reconciliationError = `Message sent to ${queued.recipientUsername}, but the conversation could not be saved for offline use: ${errorMessage(error)}`;
+            this.sendStatus = reconciliationError;
+            continue;
+          }
+        }
+        await this.outboxStore.remove(queued.id);
+      } else if (queued.status === "failed") {
+        this.sendStatus = queued.error ?? "The Message could not be sent.";
+        await this.outboxStore.remove(queued.id);
+      }
+    }
+
+    this.outboxMessages = await this.outboxStore.list();
+    return reconciliationError;
+  }
+
+  private async registerMessageSync(): Promise<void> {
+    if (
+      !this.outboxMessages.some(
+        (message) =>
+          message.status === "queued" || message.status === "rate-limited",
+      )
+    ) {
+      return;
+    }
+
+    try {
+      const registered = await registerBackgroundMessageSync();
+      if (!registered && !this.sendStatus) {
+        this.sendStatus =
+          "Queued Message saved locally; it will send when you return online.";
+      }
+    } catch (error) {
+      this.sendStatus = `Message remains queued; Background Sync could not be registered: ${errorMessage(error)}. It will send when you return online.`;
+    }
+  }
+
+  private scheduleOutboxRetry(): void {
+    if (this.retryTimer !== null) {
+      window.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+
+    const nextRetry = this.outboxMessages
+      .filter(
+        (message) =>
+          message.status === "rate-limited" &&
+          message.nextAttemptAt !== null,
+      )
+      .reduce<number | null>(
+        (earliest, message) => {
+          if (message.nextAttemptAt === null) return earliest;
+          return earliest === null
+            ? message.nextAttemptAt
+            : Math.min(earliest, message.nextAttemptAt);
+        },
+        null,
+      );
+    if (nextRetry === null) return;
+
+    const delay = Math.max(1_000, nextRetry - Date.now());
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = null;
+      void this.resumeOutbox();
+    }, delay);
+  }
 
   private readonly handleRefreshMessages = (): void => {
     void this.loadRecentMessages();
@@ -960,7 +1303,7 @@ export class MessengerApp extends LitElement {
     username: string | null;
     displayName: string;
     nickname: string;
-    messages: CachedMessage[];
+    messages: ConversationMessage[];
   }> {
     const username =
       this.authResult?.username ?? this.messageCache.username;
@@ -1012,6 +1355,18 @@ export class MessengerApp extends LitElement {
     }
 
     return [...conversations.values()];
+  }
+
+  private getPendingOutboxMessages(): OutboxMessage[] {
+    const username =
+      this.authResult?.username ?? this.messageCache.username;
+    return this.outboxMessages
+      .filter(
+        (message) =>
+          message.senderUsername === username &&
+          message.status !== "failed" &&
+          message.status !== "accepted",
+      );
   }
 
   private async useAuthenticatedAccount(
@@ -1232,6 +1587,44 @@ function readConversationHistoryKey(state: unknown): string | null {
     ? state[conversationHistoryStateKey]
     : undefined;
   return typeof key === "string" ? key : null;
+}
+
+function toConversationMessage(message: OutboxMessage): ConversationMessage {
+  return {
+    id: `outbox:${message.id}`,
+    timestamp: message.createdAt,
+    subject: messageSubject(message.body),
+    body: message.body,
+    sender: message.senderUsername
+      ? { username: message.senderUsername }
+      : null,
+    recipient: { username: message.recipientUsername },
+    direction: "sent",
+    deliveryStatus: message.status,
+    deliveryError: message.error,
+    deliveryRetryAt: message.nextAttemptAt,
+  };
+}
+
+function deliveryStatusLabel(message: ConversationMessage): string {
+  switch (message.deliveryStatus) {
+    case "queued":
+      return "Queued";
+    case "sending":
+      return "Sending…";
+    case "uncertain":
+      return `Delivery uncertain. ${message.deliveryError ?? "Check your Messages before trying again."}`;
+    case "rate-limited":
+      return typeof message.deliveryRetryAt !== "number"
+        ? `Rate limited. ${message.deliveryError ?? "Try again later."}`
+        : `Rate limited. Retry after ${new Date(message.deliveryRetryAt).toLocaleTimeString()}.`;
+    case "failed":
+      return `Not sent. ${message.deliveryError ?? "The Message could not be sent."}`;
+    case "accepted":
+      return "Sent.";
+    default:
+      return "";
+  }
 }
 
 function newestFirst(left: CachedMessage, right: CachedMessage): number {

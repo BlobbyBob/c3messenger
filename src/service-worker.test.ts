@@ -1,0 +1,78 @@
+import { describe, expect, it } from "bun:test";
+import { createC3MessageClient } from "./c3-messages";
+import { createC3Transport } from "./c3-transport";
+import { messageSyncTag } from "./message-sync";
+import { createBrowserOutboxStore } from "./outbox-store";
+import { installOutboxWorker } from "./service-worker";
+
+describe("Message service worker", () => {
+  it("sends a queued Message when the browser dispatches its Background Sync event", async () => {
+    const outbox = createBrowserOutboxStore({
+      databaseName: `40c3-messenger-worker-test-${crypto.randomUUID()}`,
+    });
+    await outbox.enqueue({
+      id: "worker-message",
+      senderUsername: "ada",
+      recipientUsername: "lin",
+      body: "Hello from Background Sync",
+      createdAt: "2026-12-21T15:00:00.000Z",
+      status: "queued",
+      nextAttemptAt: null,
+      attemptId: null,
+      error: null,
+    });
+    let sendCount = 0;
+    const messageClient = createC3MessageClient(
+      createC3Transport({
+        baseUrl: "https://api.c3.test/",
+        fetchImpl: async () => {
+          sendCount += 1;
+          return Response.json(
+            {
+              data: {
+                id: "accepted-message",
+                timestamp: "2026-12-21T15:01:00Z",
+                subject: "Hello from Background Sync",
+                body: "Hello from Background Sync",
+                sender: { username: "ada" },
+                recipient: { username: "lin" },
+              },
+            },
+            { status: 201 },
+          );
+        },
+      }),
+    );
+    const scope = new window.EventTarget();
+    installOutboxWorker(scope, {
+      outbox,
+      tokenStore: { getToken: async () => "participant-token" },
+      authenticator: {
+        authenticate: async () => ({
+          username: "ada",
+          canReadMessages: true,
+          canSend: true,
+        }),
+      },
+      messageClient,
+    });
+
+    let completion: Promise<void> | undefined;
+    const event = new Event("sync");
+    Object.defineProperties(event, {
+      tag: { value: messageSyncTag },
+      waitUntil: {
+        value: (promise: Promise<unknown>) => {
+          completion = promise.then(() => {});
+        },
+      },
+    });
+    scope.dispatchEvent(event);
+    await completion;
+
+    expect(sendCount).toBe(1);
+    await expect(outbox.list()).resolves.toEqual([
+      expect.objectContaining({ status: "accepted" }),
+    ]);
+  });
+});

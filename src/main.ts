@@ -3,6 +3,7 @@ import { createC3Authenticator } from "./c3-auth";
 import { createC3MessageClient } from "./c3-messages";
 import { createC3Transport } from "./c3-transport";
 import { createBrowserMessageStore } from "./message-store";
+import { createBrowserOutboxStore } from "./outbox-store";
 import { MessengerApp } from "./messenger-app";
 import { createBrowserTokenStore } from "./token-store";
 
@@ -17,4 +18,5 @@ const transport = createC3Transport({
 app.authenticator = createC3Authenticator(transport);
 app.messageClient = createC3MessageClient(transport);
 app.messageStore = createBrowserMessageStore();
+app.outboxStore = createBrowserOutboxStore();
 app.tokenStore = createBrowserTokenStore();
