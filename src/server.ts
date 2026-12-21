@@ -1,9 +1,35 @@
 import homepage from "../index.html";
 
 const serviceWorkerResponse = await createServiceWorkerResponse();
+const manifestResponse = new Response(
+  Bun.file(new URL("../manifest.webmanifest", import.meta.url)),
+  {
+    headers: {
+      "Cache-Control": "no-cache",
+      "Content-Type": "application/manifest+json; charset=utf-8",
+    },
+  },
+);
+const iconResponse = new Response(
+  Bun.file(new URL("../icon.svg", import.meta.url)),
+  {
+    headers: {
+      "Cache-Control": "no-cache",
+      "Content-Type": "image/svg+xml; charset=utf-8",
+    },
+  },
+);
+const appVersion = Bun.env.APP_VERSION || crypto.randomUUID();
 const server = Bun.serve({
   routes: {
     "/": homepage,
+    "/manifest.webmanifest": manifestResponse,
+    "/icon.svg": iconResponse,
+    "/version.json": () =>
+      Response.json(
+        { version: appVersion },
+        { headers: { "Cache-Control": "no-store" } },
+      ),
     "/service-worker.js": serviceWorkerResponse,
   },
 });

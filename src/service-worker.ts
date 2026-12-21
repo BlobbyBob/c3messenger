@@ -5,12 +5,42 @@ import { deliverQueuedMessages } from "./message-delivery";
 import { installMessageSyncHandler } from "./message-sync";
 import { createBrowserOutboxStore, type MessageOutbox } from "./outbox-store";
 import { createBrowserTokenStore, type TokenStore } from "./token-store";
+import { isRecord } from "./guards";
 
 export interface OutboxWorkerDependencies {
   outbox: MessageOutbox;
   tokenStore: Pick<TokenStore, "getToken">;
   authenticator: Pick<ReturnType<typeof createC3Authenticator>, "authenticate">;
   messageClient: ReturnType<typeof createC3MessageClient>;
+}
+
+interface UpdateMessageEvent extends Event {
+  data: unknown;
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+interface WorkerLifecycleEvent extends Event {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+export function installPwaWorkerActivationHandler(
+  scope: Pick<EventTarget, "addEventListener">,
+  claimClients: () => Promise<unknown>,
+): void {
+  scope.addEventListener("activate", (event) => {
+    if (!isWorkerLifecycleEvent(event)) return;
+    event.waitUntil(claimClients());
+  });
+}
+
+export function installUpdateMessageHandler(
+  scope: Pick<EventTarget, "addEventListener">,
+  skipWaiting: () => Promise<unknown>,
+): void {
+  scope.addEventListener("message", (event) => {
+    if (!isUpdateMessageEvent(event)) return;
+    event.waitUntil(skipWaiting());
+  });
 }
 
 export function installOutboxWorker(
@@ -47,6 +77,18 @@ export function installOutboxWorker(
 }
 
 if (typeof window === "undefined") {
+  const workerScope = globalThis as typeof globalThis & {
+    skipWaiting?: () => Promise<void>;
+    clients?: { claim: () => Promise<unknown> };
+  };
+  const skipWaiting = workerScope.skipWaiting;
+  const claimClients = workerScope.clients?.claim.bind(workerScope.clients);
+  if (typeof skipWaiting !== "function" || !claimClients) {
+    throw new Error("The service worker update API is unavailable.");
+  }
+  installUpdateMessageHandler(globalThis, () => skipWaiting.call(workerScope));
+  installPwaWorkerActivationHandler(globalThis, claimClients);
+
   const transport = createC3Transport({
     baseUrl: "https://api.events.ccc.de/",
   });
@@ -56,4 +98,18 @@ if (typeof window === "undefined") {
     authenticator: createC3Authenticator(transport),
     messageClient: createC3MessageClient(transport),
   });
+}
+
+function isUpdateMessageEvent(event: Event): event is UpdateMessageEvent {
+  return (
+    "data" in event &&
+    isRecord(event.data) &&
+    event.data.type === "SKIP_WAITING" &&
+    "waitUntil" in event &&
+    typeof event.waitUntil === "function"
+  );
+}
+
+function isWorkerLifecycleEvent(event: Event): event is WorkerLifecycleEvent {
+  return "waitUntil" in event && typeof event.waitUntil === "function";
 }

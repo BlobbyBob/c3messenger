@@ -10,6 +10,7 @@ import {
   type C3MessageClient,
 } from "./c3-messages";
 import { deliverQueuedMessages } from "./message-delivery";
+import type { DraftStore, MessageDraft } from "./draft-store";
 import { registerBackgroundMessageSync } from "./message-sync";
 import {
   createEmptyMessageCache,
@@ -23,6 +24,7 @@ import {
   type OutboxMessageStatus,
 } from "./outbox-store";
 import { isRecord } from "./guards";
+import type { PwaCapabilities } from "./pwa";
 import type { TokenStore } from "./token-store";
 
 interface MessageLoadResult {
@@ -49,6 +51,13 @@ interface ConversationMessage extends CachedMessage {
 }
 
 const conversationHistoryStateKey = "fortyC3MessengerConversationKey";
+const defaultPwaCapabilities: PwaCapabilities = {
+  installed: false,
+  serviceWorkerSupported: false,
+  notificationsSupported: false,
+  pushSupported: false,
+  iosHomeScreenInstallRequired: false,
+};
 
 export class MessengerApp extends LitElement {
   static properties = {
@@ -56,7 +65,13 @@ export class MessengerApp extends LitElement {
     messageClient: { attribute: false },
     messageStore: { attribute: false },
     outboxStore: { attribute: false },
+    draftStore: { attribute: false },
+    pwaCapabilities: { attribute: false },
+    onApplyPwaUpdate: { attribute: false },
     tokenStore: { attribute: false },
+    pwaStatus: { state: true },
+    pwaUpdateAvailable: { state: true },
+    pwaUpdateApplying: { state: true },
     authResult: { state: true },
     statusMessage: { state: true },
     messageCache: { state: true },
@@ -67,6 +82,8 @@ export class MessengerApp extends LitElement {
     isSubmitting: { state: true },
     isSending: { state: true },
     sendStatus: { state: true },
+    draftStatus: { state: true },
+    draft: { state: true },
     outboxMessages: { state: true },
     activeConversationKey: { state: true },
     readStatus: { state: true },
@@ -91,6 +108,37 @@ export class MessengerApp extends LitElement {
       display: flex;
       min-height: 100vh;
       flex-direction: column;
+    }
+
+    .pwa-status,
+    .pwa-message,
+    .app-update {
+      width: min(58rem, calc(100% - 2rem));
+      margin-inline: auto;
+    }
+
+    .pwa-status,
+    .pwa-message {
+      color: #4a5967;
+      font-size: 0.9rem;
+    }
+
+    .pwa-status p,
+    .app-update p {
+      margin-block: 0.5rem;
+    }
+
+    .app-update {
+      display: grid;
+      gap: 0.5rem;
+      margin-block: 1rem;
+      padding: 1rem;
+      border: 1px solid #176b87;
+      border-radius: 0.35rem;
+    }
+
+    .app-update h2 {
+      margin: 0;
     }
 
     .skip-link {
@@ -319,7 +367,13 @@ export class MessengerApp extends LitElement {
   declare messageClient: C3MessageClient | undefined;
   declare messageStore: MessageStore | undefined;
   declare outboxStore: MessageOutbox | undefined;
+  declare draftStore: DraftStore | undefined;
+  declare pwaCapabilities: PwaCapabilities;
+  declare onApplyPwaUpdate: (() => void) | undefined;
   declare tokenStore: TokenStore | undefined;
+  declare pwaStatus: string;
+  declare pwaUpdateAvailable: boolean;
+  declare private pwaUpdateApplying: boolean;
   declare private authResult: C3AuthResult | null;
   declare private statusMessage: string;
   declare private messageCache: MessageCache;
@@ -330,6 +384,8 @@ export class MessengerApp extends LitElement {
   declare private isSubmitting: boolean;
   declare private isSending: boolean;
   declare private sendStatus: string;
+  declare private draftStatus: string;
+  declare private draft: MessageDraft;
   declare private outboxMessages: OutboxMessage[];
   declare private activeConversationKey: string | null;
   declare private readStatus: string;
@@ -338,12 +394,21 @@ export class MessengerApp extends LitElement {
   private isFlushingOutbox: boolean;
   private retryTimer: number | null;
   private authNeedsRefresh: boolean;
+  private draftChanged: boolean;
+  private draftSaveQueue: Promise<void>;
+  private draftSaveError: unknown | null;
+  private draftLoadError: unknown | null;
+  private draftReady: Promise<void>;
 
   constructor() {
     super();
     this.authResult = null;
     this.statusMessage = "Enter your 40C3 API token to check access.";
     this.messageCache = createEmptyMessageCache();
+    this.pwaCapabilities = defaultPwaCapabilities;
+    this.pwaStatus = "";
+    this.pwaUpdateAvailable = false;
+    this.pwaUpdateApplying = false;
     this.messagesStatus = "Connect to load recent Messages.";
     this.isLoadingMessages = false;
     this.isSynchronizingMessages = false;
@@ -351,6 +416,8 @@ export class MessengerApp extends LitElement {
     this.isSubmitting = false;
     this.isSending = false;
     this.sendStatus = "";
+    this.draftStatus = "";
+    this.draft = { recipient: "", body: "" };
     this.outboxMessages = [];
     this.activeConversationKey = null;
     this.readStatus = "";
@@ -359,6 +426,11 @@ export class MessengerApp extends LitElement {
     this.isFlushingOutbox = false;
     this.retryTimer = null;
     this.authNeedsRefresh = false;
+    this.draftChanged = false;
+    this.draftSaveQueue = Promise.resolve();
+    this.draftSaveError = null;
+    this.draftLoadError = null;
+    this.draftReady = Promise.resolve();
   }
 
   connectedCallback(): void {
@@ -394,6 +466,11 @@ export class MessengerApp extends LitElement {
   };
 
   protected async firstUpdated(): Promise<void> {
+    if (this.draftStore) {
+      this.draftReady = this.loadSavedDraft();
+      await this.draftReady;
+    }
+
     if (this.messageStore) {
       try {
         this.messageCache = await this.messageStore.load();
@@ -477,6 +554,53 @@ export class MessengerApp extends LitElement {
             <a href="#main-content" aria-current="page">Messages</a>
           </nav>
         </header>
+        <section class="pwa-status" aria-label="App capabilities">
+          <p>
+            App mode: ${this.pwaCapabilities.installed
+              ? "standalone"
+              : "browser"}.
+            Service worker: ${this.pwaCapabilities.serviceWorkerSupported
+              ? "available"
+              : "unavailable"}.
+            Notifications: ${this.pwaCapabilities.notificationsSupported
+              ? "available"
+              : "unavailable"}.
+            Push: ${this.pwaCapabilities.pushSupported
+              ? "available"
+              : "unavailable"}.
+          </p>
+          ${this.pwaCapabilities.iosHomeScreenInstallRequired
+            ? html`<p>
+                Install to the Home Screen on iOS/iPadOS 16.4 or newer to enable
+                push notifications.
+              </p>`
+            : ""}
+        </section>
+        ${this.pwaStatus
+          ? html`<p class="pwa-message" role="status">${this.pwaStatus}</p>`
+          : ""}
+        ${this.pwaUpdateAvailable
+          ? html`
+              <section class="app-update" aria-labelledby="app-update-heading">
+                <h2 id="app-update-heading">A new app version is ready</h2>
+                <p>
+                  Your Message drafts, saved history, and queued Messages are
+                  saved locally.
+                </p>
+                <button
+                  type="button"
+                  aria-label="Reload to update"
+                  ?disabled=${this.isSending ||
+                  this.isSubmitting ||
+                  this.isSynchronizingMessages ||
+                  this.pwaUpdateApplying}
+                  @click=${this.handleApplyPwaUpdate}
+                >
+                  Reload to update
+                </button>
+              </section>
+            `
+          : ""}
         <main id="main-content" tabindex="-1">
           <h1>Messages</h1>
           <section
@@ -693,7 +817,9 @@ export class MessengerApp extends LitElement {
                       list="contact-suggestions"
                       autocomplete="off"
                       required
-                      ?disabled=${this.isSending}
+                      .value=${this.draft.recipient}
+                      @input=${this.handleDraftInput}
+                      ?disabled=${this.isSending || this.pwaUpdateApplying}
                     />
                     <datalist id="contact-suggestions">
                       ${conversations.map(
@@ -709,8 +835,13 @@ export class MessengerApp extends LitElement {
                       name="body"
                       rows="5"
                       required
-                      ?disabled=${this.isSending}
+                      .value=${this.draft.body}
+                      @input=${this.handleDraftInput}
+                      ?disabled=${this.isSending || this.pwaUpdateApplying}
                     ></textarea>
+                    ${this.draftStatus
+                      ? html`<p role="alert">${this.draftStatus}</p>`
+                      : ""}
                     <button
                       type="submit"
                       ?disabled=${this.isSending || !this.authResult.canSend}
@@ -833,6 +964,122 @@ export class MessengerApp extends LitElement {
     void this.loadRecentMessages();
   };
 
+  private readonly handleApplyPwaUpdate = async (): Promise<void> => {
+    if (this.pwaUpdateApplying) return;
+    if (!this.onApplyPwaUpdate) {
+      this.pwaStatus = "The app update action is unavailable.";
+      return;
+    }
+
+    this.pwaUpdateApplying = true;
+    try {
+      await this.flushDraftForPwaUpdate();
+      await this.onApplyPwaUpdate();
+    } catch (error) {
+      this.pwaUpdateApplying = false;
+      this.pwaStatus = `The app could not be updated: ${errorMessage(error)}`;
+    }
+  };
+
+  private readonly handleDraftInput = (event: Event): void => {
+    const form = (event.currentTarget as HTMLElement).closest("form");
+    const recipient = form?.querySelector<HTMLInputElement>(
+      "#message-recipient",
+    );
+    const body = form?.querySelector<HTMLTextAreaElement>("#message-body");
+    if (!recipient || !body) return;
+
+    this.draft = { recipient: recipient.value, body: body.value };
+    this.draftChanged = true;
+    void this.persistDraft(this.draft);
+  };
+
+  private persistDraft(draft: MessageDraft): Promise<void> {
+    const store = this.draftStore;
+    if (!store) {
+      const error = new Error("Message draft storage is not configured.");
+      this.draftSaveError = error;
+      this.draftStatus = error.message;
+      return Promise.resolve();
+    }
+
+    this.draftSaveQueue = this.draftSaveQueue.then(async () => {
+      try {
+        await store.save(draft);
+        this.draftSaveError = null;
+        this.draftStatus = "";
+      } catch (error) {
+        this.draftSaveError = error;
+        this.draftStatus = `Message draft could not be saved: ${errorMessage(error)}`;
+      }
+    });
+    return this.draftSaveQueue;
+  }
+
+  private async flushDraftForPwaUpdate(): Promise<void> {
+    await this.draftReady;
+    if (this.draftLoadError) throw this.draftLoadError;
+    const store = this.draftStore;
+    if (!store) {
+      await this.draftSaveQueue;
+      if (this.draftSaveError) throw this.draftSaveError;
+      if (this.draft.recipient || this.draft.body) {
+        throw new Error("Message draft storage is not configured.");
+      }
+      return;
+    }
+
+    while (true) {
+      const pendingSaves = this.draftSaveQueue;
+      await pendingSaves;
+
+      const draft = this.draft;
+      try {
+        await store.save(draft);
+      } catch (error) {
+        this.draftStatus = `Message draft could not be saved: ${errorMessage(error)}`;
+        throw error;
+      }
+
+      if (draft === this.draft && pendingSaves === this.draftSaveQueue) {
+        this.draftSaveError = null;
+        this.draftStatus = "";
+        return;
+      }
+    }
+  }
+
+  private async loadSavedDraft(): Promise<void> {
+    if (!this.draftStore) return;
+    try {
+      const draft = await this.draftStore.load();
+      this.draftLoadError = null;
+      if (!this.draftChanged) this.draft = draft;
+    } catch (error) {
+      this.draftLoadError = error;
+      this.draftStatus = `Saved Message draft could not be loaded: ${errorMessage(error)}`;
+    }
+  }
+
+  private async clearSavedDraft(): Promise<void> {
+    this.draft = { recipient: "", body: "" };
+    this.draftChanged = true;
+    await this.draftSaveQueue;
+    if (!this.draftStore) {
+      this.draftStatus = "Queued Message draft could not be cleared.";
+      return;
+    }
+
+    try {
+      await this.draftStore.clear();
+      this.draftSaveError = null;
+      this.draftLoadError = null;
+      this.draftStatus = "";
+    } catch (error) {
+      this.draftStatus = `Queued Message draft could not be cleared: ${errorMessage(error)}`;
+    }
+  }
+
   private readonly handleSendMessage = async (event: Event): Promise<void> => {
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
@@ -883,11 +1130,12 @@ export class MessengerApp extends LitElement {
       this.sendStatus = "Queueing Message…";
       await this.outboxStore.enqueue(queuedMessage);
       messagePersisted = true;
+      await this.clearSavedDraft();
+      form.reset();
       this.outboxMessages = await this.outboxStore.list();
 
       if (!window.navigator.onLine) {
         this.sendStatus = `Message queued for ${recipient}; it will be sent when you are online.`;
-        form.reset();
         await this.registerMessageSync();
         this.scheduleOutboxRetry();
         return;
@@ -907,7 +1155,6 @@ export class MessengerApp extends LitElement {
         if (!reconciliationError) {
           this.sendStatus = `Message sent to ${recipient}.`;
         }
-        form.reset();
       } else if (result?.status === "failed") {
         this.sendStatus = result.error ?? "The Message could not be sent.";
         if (result.httpStatus === 503 && this.authResult) {
@@ -915,13 +1162,10 @@ export class MessengerApp extends LitElement {
         }
       } else if (result?.status === "uncertain") {
         this.sendStatus = result.error ?? "Delivery status is uncertain.";
-        form.reset();
       } else if (result?.status === "rate-limited") {
         this.sendStatus = result.error ?? "The Message was rate-limited.";
-        form.reset();
       } else {
         this.sendStatus = `Message queued for ${recipient}.`;
-        form.reset();
       }
 
       await this.registerMessageSync();

@@ -11,6 +11,7 @@ import {
 } from "./test-helpers";
 import { createBrowserMessageStore } from "./message-store";
 import { createBrowserOutboxStore } from "./outbox-store";
+import { createBrowserDraftStore } from "./draft-store";
 import { createBrowserTokenStore } from "./token-store";
 
 describe("40C3 Messenger shell", () => {
@@ -18,6 +19,62 @@ describe("40C3 Messenger shell", () => {
     document.body.replaceChildren();
     window.history.replaceState({}, "", window.location.href);
     setNavigatorOnline(true);
+  });
+
+  it("offers a safe reload when an app update is ready", async () => {
+    const app = document.createElement("messenger-app");
+    let applyCount = 0;
+    let finishDraftSave: (() => void) | undefined;
+    let notifyDraftSaveStarted: (() => void) | undefined;
+    let restoreDraft:
+      | ((draft: { recipient: string; body: string }) => void)
+      | undefined;
+    let savedDraft: { recipient: string; body: string } | undefined;
+    let updateApplied: (() => void) | undefined;
+    const restoredDraft = new Promise<{ recipient: string; body: string }>(
+      (resolve) => {
+        restoreDraft = resolve;
+      },
+    );
+    const updateCompleted = new Promise<void>((resolve) => {
+      updateApplied = resolve;
+    });
+    const draftSaveStarted = new Promise<void>((resolve) => {
+      notifyDraftSaveStarted = resolve;
+    });
+    app.draftStore = {
+      load: () => restoredDraft,
+      save: async (draft) => {
+        savedDraft = draft;
+        notifyDraftSaveStarted?.();
+        await new Promise<void>((resolve) => {
+          finishDraftSave = resolve;
+        });
+      },
+      clear: async () => {},
+    };
+    app.pwaUpdateAvailable = true;
+    app.onApplyPwaUpdate = () => {
+      applyCount += 1;
+      updateApplied?.();
+    };
+    document.body.append(app);
+    await app.updateComplete;
+
+    const updateButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reload to update"]',
+    );
+    expect(updateButton).not.toBeNull();
+    expect(applyCount).toBe(0);
+    updateButton?.click();
+    restoreDraft?.({ recipient: "lin", body: "A saved draft" });
+    await draftSaveStarted;
+    expect(applyCount).toBe(0);
+    expect(savedDraft).toEqual({ recipient: "lin", body: "A saved draft" });
+    finishDraftSave?.();
+    await updateCompleted;
+
+    expect(applyCount).toBe(1);
   });
 
   it("provides a semantic message view and a skip link", async () => {
@@ -1743,7 +1800,7 @@ describe("40C3 Messenger shell", () => {
     ).toBe("lin");
   });
 
-  it("restores an offline Message after reload and sends it when connectivity returns", async () => {
+  it("preserves drafts and queued Messages across app reloads", async () => {
     const databaseName = `40c3-messenger-offline-test-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({ databaseName });
     await tokenStore.saveToken("participant-token");
@@ -1793,6 +1850,9 @@ describe("40C3 Messenger shell", () => {
       app.outboxStore = createBrowserOutboxStore({
         databaseName: `${databaseName}-outbox`,
       });
+      app.draftStore = createBrowserDraftStore({
+        databaseName: `${databaseName}-drafts`,
+      });
       app.tokenStore = createBrowserTokenStore({ databaseName });
       return app;
     };
@@ -1824,16 +1884,54 @@ describe("40C3 Messenger shell", () => {
     if (!recipient || !body || !form) return;
 
     recipient.value = "lin";
-    body.value = "A Message composed offline";
-    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    await waitForText(offlinePage, "Queued");
+    body.value = "A draft before the app update";
+    recipient.dispatchEvent(new Event("input", { bubbles: true }));
+    body.dispatchEvent(new Event("input", { bubbles: true }));
+    const draftStore = createBrowserDraftStore({
+      databaseName: `${databaseName}-drafts`,
+    });
+    await waitForDraft(draftStore, {
+      recipient: "lin",
+      body: "A draft before the app update",
+    });
+    offlinePage.remove();
+
+    const resumedPage = createApp();
+    document.body.append(resumedPage);
+    await waitForText(resumedPage, "Compose a Message");
+    const restoredRecipient =
+      resumedPage.shadowRoot?.querySelector<HTMLInputElement>(
+        'input[name="recipient_username"]',
+      );
+    const restoredBody = resumedPage.shadowRoot?.querySelector<HTMLTextAreaElement>(
+      'textarea[name="body"]',
+    );
+    const restoredForm = resumedPage.shadowRoot?.querySelector<HTMLFormElement>(
+      "form.message-form",
+    );
+    expect(restoredRecipient?.value).toBe("lin");
+    expect(restoredBody?.value).toBe("A draft before the app update");
+    expect(restoredForm).not.toBeNull();
+    if (!restoredRecipient || !restoredBody || !restoredForm) return;
+
+    restoredBody.value = "A Message composed offline";
+    restoredBody.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitForDraft(draftStore, {
+      recipient: "lin",
+      body: "A Message composed offline",
+    });
+    restoredForm.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await waitForText(resumedPage, "Queued");
     expect(sendCount).toBe(0);
     expect(
-      offlinePage.shadowRoot?.querySelector(
+      resumedPage.shadowRoot?.querySelector(
         'ul[aria-label="Recent Direct conversations"]',
       ),
     ).toBeNull();
-    offlinePage.remove();
+    await waitForDraft(draftStore, { recipient: "", body: "" });
+    resumedPage.remove();
 
     const reloadedPage = createApp();
     document.body.append(reloadedPage);
@@ -2309,6 +2407,24 @@ async function waitForText(
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   throw new Error(`Timed out waiting for "${text}".`);
+}
+
+async function waitForDraft(
+  store: ReturnType<typeof createBrowserDraftStore>,
+  expected: { recipient: string; body: string },
+): Promise<void> {
+  const deadline = Date.now() + 1_000;
+  while (Date.now() < deadline) {
+    const draft = await store.load();
+    if (
+      draft.recipient === expected.recipient &&
+      draft.body === expected.body
+    ) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("Timed out waiting for the saved Message draft.");
 }
 
 async function waitForMessageLoadingToFinish(

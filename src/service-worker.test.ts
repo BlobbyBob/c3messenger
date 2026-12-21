@@ -3,9 +3,59 @@ import { createC3MessageClient } from "./c3-messages";
 import { createC3Transport } from "./c3-transport";
 import { messageSyncTag } from "./message-sync";
 import { createBrowserOutboxStore } from "./outbox-store";
-import { installOutboxWorker } from "./service-worker";
+import {
+  installPwaWorkerActivationHandler,
+  installOutboxWorker,
+  installUpdateMessageHandler,
+} from "./service-worker";
 
 describe("Message service worker", () => {
+  it("claims open pages when a service worker activates", async () => {
+    let claimCount = 0;
+    const scope = new window.EventTarget();
+    installPwaWorkerActivationHandler(scope, async () => {
+      claimCount += 1;
+    });
+
+    let completion: Promise<void> | undefined;
+    const event = new Event("activate");
+    Object.defineProperty(event, "waitUntil", {
+      value: (promise: Promise<unknown>) => {
+        completion = promise.then(() => {});
+      },
+    });
+    scope.dispatchEvent(event);
+    await completion;
+
+    expect(claimCount).toBe(1);
+  });
+
+  it("activates a waiting worker only for an accepted update message", async () => {
+    let skipWaitingCount = 0;
+    const scope = new window.EventTarget();
+    installUpdateMessageHandler(scope, async () => {
+      skipWaitingCount += 1;
+    });
+
+    scope.dispatchEvent(new Event("message"));
+    expect(skipWaitingCount).toBe(0);
+
+    let completion: Promise<void> | undefined;
+    const event = new Event("message");
+    Object.defineProperties(event, {
+      data: { value: { type: "SKIP_WAITING" } },
+      waitUntil: {
+        value: (promise: Promise<unknown>) => {
+          completion = promise.then(() => {});
+        },
+      },
+    });
+    scope.dispatchEvent(event);
+    await completion;
+
+    expect(skipWaitingCount).toBe(1);
+  });
+
   it("sends a queued Message when the browser dispatches its Background Sync event", async () => {
     const outbox = createBrowserOutboxStore({
       databaseName: `40c3-messenger-worker-test-${crypto.randomUUID()}`,

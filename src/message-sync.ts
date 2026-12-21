@@ -12,7 +12,7 @@ export interface MessageSyncRegistration {
 export interface MessageServiceWorkerContainer {
   register(
     scriptURL: string,
-    options: { type: "module" },
+    options: { type: "module"; updateViaCache: "none" },
   ): Promise<MessageSyncRegistration>;
 }
 
@@ -33,6 +33,7 @@ export async function registerBackgroundMessageSync(
 
   const registration = await serviceWorker.register(serviceWorkerScript, {
     type: "module",
+    updateViaCache: "none",
   });
   if (!registration.sync) return false;
 
