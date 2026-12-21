@@ -828,15 +828,24 @@ export class MessengerApp extends LitElement {
         this.activeToken,
         messageIds,
       );
-      const updatedIds = new Set(messageIds);
-      this.messageCache = {
-        ...this.messageCache,
-        messages: this.messageCache.messages.map((message) =>
-          message.id !== null && updatedIds.has(message.id)
-            ? { ...message, read: true }
-            : message,
-        ),
-      };
+      if (updatedCount === messageIds.length) {
+        const updatedIds = new Set(messageIds);
+        this.messageCache = {
+          ...this.messageCache,
+          messages: this.messageCache.messages.map((message) =>
+            message.id !== null && updatedIds.has(message.id)
+              ? { ...message, read: true }
+              : message,
+          ),
+        };
+      } else {
+        try {
+          await this.refreshConversationReadStatuses(messageIds);
+        } catch (error) {
+          this.readStatus = `${updatedCount} of ${messageIds.length} Messages marked as read, but unread status could not be refreshed: ${errorMessage(error)}`;
+          return;
+        }
+      }
 
       if (this.messageStore) {
         try {
@@ -847,10 +856,46 @@ export class MessengerApp extends LitElement {
         }
       }
 
-      this.readStatus = `${updatedCount} Message${updatedCount === 1 ? "" : "s"} marked as read.`;
+      this.readStatus =
+        updatedCount === messageIds.length
+          ? `${updatedCount} Message${updatedCount === 1 ? "" : "s"} marked as read.`
+          : `${updatedCount} of ${messageIds.length} Messages marked as read.`;
     } catch (error) {
       this.readStatus = errorMessage(error);
     }
+  }
+
+  private async refreshConversationReadStatuses(
+    messageIds: string[],
+  ): Promise<void> {
+    if (!this.activeToken || !this.messageClient) {
+      throw new Error("Message read status refresh is not configured.");
+    }
+
+    const requestedIds = new Set(messageIds);
+    const readStatuses = new Map<string, boolean | null | undefined>();
+    const username =
+      this.authResult?.username ?? this.messageCache.username;
+    const lastPage = Math.max(this.messageCache.page, 1);
+    for (let page = 1; page <= lastPage; page += 1) {
+      const messages = username
+        ? (await this.messageClient.listMessages(this.activeToken, page)).data
+        : (await this.listMessagesWithoutUsername(page)).data;
+      for (const message of messages) {
+        if (message.id !== null && requestedIds.has(message.id)) {
+          readStatuses.set(message.id, message.read);
+        }
+      }
+    }
+
+    this.messageCache = {
+      ...this.messageCache,
+      messages: this.messageCache.messages.map((message) =>
+        message.id !== null && readStatuses.has(message.id)
+          ? { ...message, read: readStatuses.get(message.id) }
+          : message,
+      ),
+    };
   }
 
   private readonly handleCloseConversation = (): void => {
@@ -931,10 +976,6 @@ export class MessengerApp extends LitElement {
         peerUsername = conversationMessage.recipient.username;
       } else if (direction === "received") {
         peerUsername = conversationMessage.sender?.username ?? null;
-      } else if (username && message.sender?.username === username) {
-        peerUsername = message.recipient.username;
-      } else if (username && message.recipient.username === username) {
-        peerUsername = message.sender?.username ?? null;
       } else {
         peerUsername = username
           ? message.sender?.username ?? message.recipient.username

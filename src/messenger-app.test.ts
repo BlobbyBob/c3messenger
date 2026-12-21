@@ -526,6 +526,90 @@ describe("40C3 Messenger shell", () => {
     expect(root?.textContent).toContain("1 unread");
   });
 
+  it("reconciles partial read updates from the message list", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const markedId = "0f7d0b92-1660-4734-bdc2-af95b62001b9";
+    const unreadId = "b2b65f34-f90e-4d02-9d0d-a4b3b0fdd39d";
+    let readUpdateAccepted = false;
+    let fullListRequestCount = 0;
+    const messages = (updated: boolean) => [
+      {
+        ...createMessage(
+          markedId,
+          "lin",
+          "ada",
+          "2026-12-21T15:00:00Z",
+          "First",
+          "First unread Message",
+        ),
+        read: updated,
+      },
+      {
+        ...createMessage(
+          unreadId,
+          "lin",
+          "ada",
+          "2026-12-21T14:00:00Z",
+          "Second",
+          "Second unread Message",
+        ),
+        read: false,
+      },
+    ];
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.pathname.endsWith("/messages/read/")) {
+          readUpdateAccepted = true;
+          return Response.json({ data: { updated_count: 1 } });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        fullListRequestCount += 1;
+        return Response.json({
+          data: messages(readUpdateAccepted),
+          pagination: { page_size: 25, page: 1, total: 2 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "2 unread");
+    app.shadowRoot
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with lin"]',
+      )
+      ?.click();
+    await waitForText(app, "1 of 2 Messages marked as read.");
+
+    expect(fullListRequestCount).toBe(2);
+    app.shadowRoot
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Back to conversations"]',
+      )
+      ?.click();
+    await waitForText(app, "Direct conversations");
+    expect(app.shadowRoot?.textContent).toContain("1 unread");
+    expect(app.shadowRoot?.textContent).not.toContain("2 unread");
+  });
+
   it("marks newly visible received Messages as read when loading older history", async () => {
     const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({ databaseName });
