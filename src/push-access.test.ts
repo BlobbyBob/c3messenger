@@ -82,6 +82,9 @@ describe("push access settings", () => {
     expect(disclosure).toContain(
       "checking shared access sends your token to the relay only to read its status",
     );
+    expect(disclosure).toContain(
+      "changing your 40c3 token automatically sends both the old and new tokens to the relay",
+    );
     expect(enableCalls).toEqual([]);
 
     const enableButton = settings?.querySelector<HTMLButtonElement>(
@@ -174,7 +177,7 @@ describe("push access settings", () => {
         }),
       },
       pushAccessClient: {
-        hasLocalConsent: async () => true,
+        hasLocalConsent: async () => false,
         getState: async () => ({
           enabled: true,
           deviceCount: 2,
@@ -232,7 +235,7 @@ describe("push access settings", () => {
         }),
       },
       pushAccessClient: {
-        hasLocalConsent: async () => true,
+        hasLocalConsent: async () => false,
         getState: async () => ({
           enabled: true,
           deviceCount: 1,
@@ -270,69 +273,7 @@ describe("push access settings", () => {
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
     await waitForText(app, "relay unavailable");
-    await expect(tokenStore.getToken()).resolves.toBe("old-token");
-  });
-
-  it("does not save a changed token when consented relay state is unavailable", async () => {
-    const tokenStore = createBrowserTokenStore({
-      databaseName: `40c3-push-token-state-unavailable-${crypto.randomUUID()}`,
-    });
-    await tokenStore.saveToken("old-token");
-    let lookupCount = 0;
-    const app = document.createElement("messenger-app");
-    Object.assign(app, {
-      authenticator: {
-        authenticate: async () => ({
-          username: "ada",
-          canReadMessages: false,
-          canSend: false,
-        }),
-      },
-      pushAccessClient: {
-        hasLocalConsent: async () => true,
-        getState: async () => {
-          lookupCount += 1;
-          throw new Error(
-            lookupCount === 1
-              ? "initial relay unavailable"
-              : "replacement relay unavailable",
-          );
-        },
-        checkState: async () => ({
-          enabled: true,
-          deviceCount: 1,
-          localConsent: true,
-        }),
-        enable: async () => ({
-          enabled: true,
-          deviceCount: 1,
-          localConsent: true,
-        }),
-        replaceToken: async () => ({
-          enabled: true,
-          deviceCount: 1,
-          localConsent: true,
-        }),
-        revoke: async () => ({
-          enabled: false,
-          deviceCount: 0,
-          localConsent: false,
-        }),
-      },
-      tokenStore,
-    });
-    document.body.append(app);
-
-    await waitForText(app, "Signed in as ada");
-    await waitForText(app, "initial relay unavailable");
-    const form = app.shadowRoot?.querySelector<HTMLFormElement>(".auth-form");
-    const tokenInput =
-      form?.querySelector<HTMLInputElement>("#api-token");
-    if (!form || !tokenInput) throw new Error("The account form is unavailable.");
-    tokenInput.value = "new-token";
-    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-
-    await waitForText(app, "replacement relay unavailable");
+    expect(app.shadowRoot?.textContent).toContain("Signed in as ada");
     await expect(tokenStore.getToken()).resolves.toBe("old-token");
   });
 
@@ -436,6 +377,71 @@ describe("browser push enrollment", () => {
     expect([...values.values()].join(" ")).not.toContain("replacement-token");
     await afterReload.clear("replacement-token");
     await expect(afterReload.has("replacement-token")).resolves.toBe(false);
+  });
+
+  it("records local consent after moving existing shared access", async () => {
+    let consentedToken: string | null = null;
+    const client = createBrowserPushAccessClient({
+      api: {
+        getConfig: async () => ({ vapidPublicKey: "unused" }),
+        getState: async () => ({ enabled: false, deviceCount: 0 }),
+        register: async () => ({ enabled: true, deviceCount: 2 }),
+        revoke: async () => ({ enabled: false, deviceCount: 0 }),
+      },
+      consentStore: {
+        has: async (token) => consentedToken === token,
+        grant: async (token) => {
+          consentedToken = token;
+        },
+        clear: async (token) => {
+          if (consentedToken === token) consentedToken = null;
+        },
+        replace: async (previousToken, token) => {
+          if (consentedToken !== previousToken) {
+            throw new Error("Local push consent is unavailable for this token.");
+          }
+          consentedToken = token;
+        },
+      },
+    });
+
+    await expect(
+      client.replaceToken("old-token", "new-token"),
+    ).resolves.toEqual({
+      enabled: true,
+      deviceCount: 2,
+      localConsent: true,
+    });
+    await expect(client.hasLocalConsent("new-token")).resolves.toBe(true);
+  });
+
+  it("does not grant local consent when no shared access was moved", async () => {
+    const client = createBrowserPushAccessClient({
+      api: {
+        getConfig: async () => ({ vapidPublicKey: "unused" }),
+        getState: async () => ({ enabled: false, deviceCount: 0 }),
+        register: async () => ({ enabled: false, deviceCount: 0 }),
+        revoke: async () => ({ enabled: false, deviceCount: 0 }),
+      },
+      consentStore: {
+        has: async () => false,
+        grant: async () => {
+          throw new Error("Consent should not be granted.");
+        },
+        clear: async () => {},
+        replace: async () => {
+          throw new Error("Consent should not be replaced.");
+        },
+      },
+    });
+
+    await expect(
+      client.replaceToken("old-token", "new-token"),
+    ).resolves.toEqual({
+      enabled: false,
+      deviceCount: 0,
+      localConsent: false,
+    });
   });
 
   it("does not send a token to the relay before local consent", async () => {

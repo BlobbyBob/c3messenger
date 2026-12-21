@@ -175,18 +175,26 @@ export function createBrowserPushAccessClient({
     },
 
     async replaceToken(previousToken, token) {
-      const registration = serviceWorker
-        ? await serviceWorker.ready
-        : undefined;
-      const subscription =
-        await registration?.pushManager.getSubscription();
+      const hadLocalConsent = await consentStore.has(previousToken);
+      const registration =
+        hadLocalConsent && serviceWorker
+          ? await serviceWorker.ready
+          : undefined;
+      const subscription = await registration?.pushManager.getSubscription();
       const state = await api.register(
         token,
         subscription ?? undefined,
         previousToken,
       );
-      await consentStore.replace(previousToken, token);
-      return { ...state, localConsent: true };
+      if (hadLocalConsent) {
+        await consentStore.replace(previousToken, token);
+      } else if (state.enabled) {
+        await consentStore.grant(token);
+      }
+      return {
+        ...state,
+        localConsent: hadLocalConsent || state.enabled,
+      };
     },
 
     async revoke(token) {

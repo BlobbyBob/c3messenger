@@ -216,6 +216,16 @@ export async function createPushAccessStore(
         previousToken === undefined ? null : await fingerprint(previousToken);
 
       database.transaction(() => {
+        const previousSubscriptions =
+          previousHash && previousHash !== tokenHash
+            ? (database
+                .query(
+                  `SELECT endpoint, p256dh, auth FROM ${subscriptionTable} WHERE token_hash = ?`,
+                )
+                .all(previousHash) as SubscriptionRow[])
+            : null;
+        if (previousSubscriptions && previousSubscriptions.length === 0) return;
+
         database
           .query(
             `INSERT INTO ${tokenTable} (token_hash, encrypted_token, cursor)
@@ -225,18 +235,13 @@ export async function createPushAccessStore(
           .run(tokenHash, encryptedToken);
 
         if (previousHash && previousHash !== tokenHash) {
-          const previousSubscriptions = database
-            .query(
-              `SELECT endpoint, p256dh, auth FROM ${subscriptionTable} WHERE token_hash = ?`,
-            )
-            .all(previousHash) as SubscriptionRow[];
           const insertSubscription = database.prepare(
             `INSERT INTO ${subscriptionTable} (token_hash, endpoint, p256dh, auth)
              VALUES (?, ?, ?, ?)
              ON CONFLICT(token_hash, endpoint)
              DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth`,
           );
-          for (const previousSubscription of previousSubscriptions) {
+          for (const previousSubscription of previousSubscriptions ?? []) {
             insertSubscription.run(
               tokenHash,
               previousSubscription.endpoint,

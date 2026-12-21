@@ -74,14 +74,6 @@ describe("push relay enrollment API", () => {
       deviceCount: 1,
     });
 
-    const configResponse = await api(
-      new Request("https://relay.example.test/api/push-config"),
-    );
-    expect(configResponse.status).toBe(200);
-    expect(await configResponse.json()).toEqual({
-      vapidPublicKey: "public-vapid-key",
-    });
-
     const storeWithDifferentKey = await createPushAccessStore(
       database,
       new Uint8Array(32).fill(24),
@@ -89,6 +81,29 @@ describe("push relay enrollment API", () => {
     await expect(storeWithDifferentKey.getPollTargets()).rejects.toThrow(
       "A stored push token could not be decrypted.",
     );
+  });
+
+  it("serves the configured VAPID public key", async () => {
+    const database = new Database(":memory:");
+    databases.push(database);
+    const store = await createPushAccessStore(
+      database,
+      new Uint8Array(32).fill(27),
+    );
+    const api = createPushRelayApi({
+      store,
+      vapidPublicKey: "public-vapid-key",
+      verifyToken: async () => {},
+    });
+
+    const response = await api(
+      new Request("https://relay.example.test/api/push-config"),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      vapidPublicKey: "public-vapid-key",
+    });
   });
 
   it("persists multiple device subscriptions and the cursor across restarts", async () => {
@@ -137,7 +152,7 @@ describe("push relay enrollment API", () => {
     ]);
   });
 
-  it("moves all devices to a validated replacement token and revokes them globally", async () => {
+  it("moves all devices and the cursor to a validated replacement token", async () => {
     const database = new Database(":memory:");
     databases.push(database);
     const oldToken = "old-participant-token";
@@ -184,11 +199,29 @@ describe("push relay enrollment API", () => {
     expect(await store.getPollTargets()).toEqual([
       { token: newToken, cursor: "message-cursor-9" },
     ]);
+  });
 
+  it("revokes all subscriptions for a token", async () => {
+    const database = new Database(":memory:");
+    databases.push(database);
+    const token = "participant-token";
+    const store = await createPushAccessStore(
+      database,
+      new Uint8Array(32).fill(53),
+    );
+    const api = createPushRelayApi({
+      store,
+      vapidPublicKey: "public-vapid-key",
+      verifyToken: async () => {},
+    });
+
+    await registerSubscription(api, token, "device-1");
+    await registerSubscription(api, token, "device-2");
+    await store.saveCursor(token, "message-cursor-9");
     const revoked = await api(
       new Request("https://relay.example.test/api/push-access", {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${newToken}` },
+        headers: { Authorization: `Bearer ${token}` },
       }),
     );
     expect(revoked.status).toBe(200);
@@ -196,7 +229,7 @@ describe("push relay enrollment API", () => {
       enabled: false,
       deviceCount: 0,
     });
-    expect(await store.getState(newToken)).toEqual({
+    expect(await store.getState(token)).toEqual({
       enabled: false,
       deviceCount: 0,
     });
@@ -249,6 +282,41 @@ describe("push relay enrollment API", () => {
       enabled: false,
       deviceCount: 0,
     });
+  });
+
+  it("does not persist a replacement token when the previous token has no enrollment", async () => {
+    const database = new Database(":memory:");
+    databases.push(database);
+    const oldToken = "old-participant-token";
+    const newToken = "new-participant-token";
+    const store = await createPushAccessStore(
+      database,
+      new Uint8Array(32).fill(61),
+    );
+    const api = createPushRelayApi({
+      store,
+      vapidPublicKey: "public-vapid-key",
+      verifyToken: async () => {},
+    });
+    const replacement = await api(
+      new Request("https://relay.example.test/api/push-access", {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${newToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ previousToken: oldToken }),
+      }),
+    );
+
+    expect(replacement.status).toBe(200);
+    expect(await replacement.json()).toEqual({
+      enabled: false,
+      deviceCount: 0,
+    });
+    await expect(store.saveCursor(newToken, "unexpected-cursor")).rejects.toThrow(
+      "Push access is not registered for this token.",
+    );
   });
 
   it("requires both a valid token and Message access before enrollment", async () => {

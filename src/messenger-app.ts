@@ -944,7 +944,9 @@ export class MessengerApp extends LitElement {
               off.
               Turning this off from any device removes access everywhere.
               Checking shared access sends your token to the relay only to read
-              its status; it does not enroll this device.
+              its status; it does not enroll this device. Changing your 40C3
+              token automatically sends both the old and new tokens to the
+              relay to move any existing shared push access.
             </p>
             <p role="status" aria-live="polite" aria-atomic="true">
               ${this.pushAccessStatus ||
@@ -1030,7 +1032,6 @@ export class MessengerApp extends LitElement {
       return;
     }
 
-    this.authResult = null;
     this.sendStatus = "";
     this.statusMessage = "Checking token…";
     this.isSubmitting = true;
@@ -1040,20 +1041,11 @@ export class MessengerApp extends LitElement {
       const previousToken = this.activeToken;
       if (previousToken && previousToken !== token) {
         if (this.pushAccessClient) {
-          if (await this.pushAccessClient.hasLocalConsent(previousToken)) {
-            const previousPushState =
-              this.pushAccessKnown && this.pushAccessState.localConsent
-                ? this.pushAccessState
-                : await this.pushAccessClient.getState(previousToken);
-            this.pushAccessState = previousPushState;
-            this.pushAccessKnown = previousPushState.localConsent;
-            if (previousPushState.enabled) {
-              this.pushAccessState = await this.pushAccessClient.replaceToken(
-                previousToken,
-                token,
-              );
-            }
-          }
+          this.pushAccessState = await this.pushAccessClient.replaceToken(
+            previousToken,
+            token,
+          );
+          this.pushAccessKnown = this.pushAccessState.localConsent;
         } else if (this.pushAccessState.enabled) {
           throw new Error(
             "Push access could not be synchronized because the relay client is unavailable.",
