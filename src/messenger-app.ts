@@ -11,6 +11,7 @@ import {
   type MessageCache,
   type MessageStore,
 } from "./message-store";
+import { isRecord } from "./guards";
 import type { TokenStore } from "./token-store";
 
 interface MessageLoadResult {
@@ -1098,10 +1099,6 @@ function readConversationHistoryKey(state: unknown): string | null {
     ? state[conversationHistoryStateKey]
     : undefined;
   return typeof key === "string" ? key : null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function newestFirst(left: CachedMessage, right: CachedMessage): number {

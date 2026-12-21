@@ -4,6 +4,7 @@ import {
   type C3MessageDirection,
 } from "./c3-messages";
 import { openObjectStoreDatabase } from "./indexed-db";
+import { isRecord } from "./guards";
 
 const databaseVersion = 1;
 const objectStoreName = "message-cache";
@@ -158,8 +159,4 @@ function isNonNegativeInteger(value: unknown): value is number {
 
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value > 0;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

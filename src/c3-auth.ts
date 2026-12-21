@@ -1,4 +1,5 @@
 import type { C3Transport } from "./c3-transport";
+import { isRecord } from "./guards";
 
 const introspectionPath = "/congress/2026/auth/me/";
 const messagesPath = "/congress/2026/messages/";
@@ -104,8 +105,4 @@ function readCanSend(body: unknown): boolean {
   }
 
   return body.can_send && body.methods.includes("POST");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
