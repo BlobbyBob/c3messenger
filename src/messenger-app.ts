@@ -1,13 +1,29 @@
 import { LitElement, css, html } from "lit";
-import type { C3AuthResult, C3Authenticator } from "./c3-auth";
+import {
+  C3ApiError,
+  type C3AuthResult,
+  type C3Authenticator,
+} from "./c3-auth";
+import type { C3Message, C3MessageClient } from "./c3-messages";
+import {
+  createEmptyMessageCache,
+  type MessageCache,
+  type MessageStore,
+} from "./message-store";
 import type { TokenStore } from "./token-store";
 
 export class MessengerApp extends LitElement {
   static properties = {
     authenticator: { attribute: false },
+    messageClient: { attribute: false },
+    messageStore: { attribute: false },
     tokenStore: { attribute: false },
     authResult: { state: true },
     statusMessage: { state: true },
+    messageCache: { state: true },
+    messagesStatus: { state: true },
+    isLoadingMessages: { state: true },
+    canRetryMessages: { state: true },
     isSubmitting: { state: true },
   };
 
@@ -135,6 +151,44 @@ export class MessengerApp extends LitElement {
       margin-block-start: 1.5rem;
     }
 
+    .conversation-list {
+      display: grid;
+      gap: 1rem;
+      margin: 1.25rem 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .conversation {
+      padding: 1rem;
+      border: 1px solid #d9e0e6;
+      border-radius: 0.35rem;
+    }
+
+    .conversation h3 {
+      margin: 0;
+    }
+
+    .conversation p {
+      margin-block: 0.6rem 0;
+      overflow-wrap: anywhere;
+    }
+
+    .nickname-field {
+      display: grid;
+      gap: 0.25rem;
+      max-width: 24rem;
+      margin-block-start: 0.75rem;
+      color: #4a5967;
+      font-size: 0.9rem;
+    }
+
+    .message-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+
     @media (max-width: 32rem) {
       header {
         flex-wrap: wrap;
@@ -148,37 +202,72 @@ export class MessengerApp extends LitElement {
   `;
 
   declare authenticator: C3Authenticator | undefined;
+  declare messageClient: C3MessageClient | undefined;
+  declare messageStore: MessageStore | undefined;
   declare tokenStore: TokenStore | undefined;
   declare private authResult: C3AuthResult | null;
   declare private statusMessage: string;
+  declare private messageCache: MessageCache;
+  declare private messagesStatus: string;
+  declare private isLoadingMessages: boolean;
+  declare private canRetryMessages: boolean;
   declare private isSubmitting: boolean;
+  private activeToken: string | null;
+  private retryPage: number;
 
   constructor() {
     super();
     this.authResult = null;
     this.statusMessage = "Enter your 40C3 API token to check access.";
+    this.messageCache = createEmptyMessageCache();
+    this.messagesStatus = "Connect to load recent Messages.";
+    this.isLoadingMessages = false;
+    this.canRetryMessages = false;
     this.isSubmitting = false;
+    this.activeToken = null;
+    this.retryPage = 1;
   }
 
   protected async firstUpdated(): Promise<void> {
-    if (!this.authenticator || !this.tokenStore) {
-      return;
+    if (this.messageStore) {
+      try {
+        this.messageCache = await this.messageStore.load();
+        if (this.messageCache.messages.length > 0) {
+          this.messagesStatus = "Showing saved Messages.";
+        }
+      } catch (error) {
+        this.messagesStatus = `Saved Messages could not be loaded: ${errorMessage(error)}`;
+      }
     }
+
+    if (!this.authenticator || !this.tokenStore) return;
 
     try {
       const token = await this.tokenStore.getToken();
-      if (!token || this.authResult) {
-        return;
-      }
+      if (!token || this.authResult) return;
 
+      this.activeToken = token;
       this.authResult = await this.authenticator.authenticate(token);
+      await this.useAuthenticatedAccount(this.authResult.username);
       this.statusMessage = "Saved token validated.";
+      await this.loadRecentMessages();
     } catch (error) {
       this.statusMessage = errorMessage(error);
+      if (this.activeToken && this.messageClient) {
+        this.canRetryMessages = true;
+        this.retryPage = 1;
+      }
+      if (this.messageCache.messages.length > 0) {
+        this.messagesStatus = "Could not refresh Messages. Showing saved Messages.";
+      } else {
+        this.messagesStatus = `Messages could not be loaded: ${errorMessage(error)}`;
+      }
     }
   }
 
   protected render() {
+    const conversations = this.getConversations();
+
     return html`
       <a class="skip-link" href="#main-content">Skip to content</a>
       <div class="shell">
@@ -190,7 +279,80 @@ export class MessengerApp extends LitElement {
         </header>
         <main id="main-content" tabindex="-1">
           <h1>Messages</h1>
-          <p>Your conversations will appear here.</p>
+          <section
+            aria-labelledby="conversations-heading"
+            aria-busy=${this.isLoadingMessages ? "true" : "false"}
+          >
+            <h2 id="conversations-heading">Direct conversations</h2>
+            <p role="status" aria-live="polite" aria-atomic="true">
+              ${this.messagesStatus}
+            </p>
+            ${conversations.length > 0
+              ? html`
+                  <ul class="conversation-list">
+                    ${conversations.map(
+                      ({ username, nickname, message }) => html`
+                        <li class="conversation">
+                          <h3>${nickname || username}</h3>
+                          <p><strong>${message.subject}</strong></p>
+                          <p>${message.body}</p>
+                          <time datetime=${message.timestamp}
+                            >${message.timestamp}</time
+                          >
+                          <label class="nickname-field">
+                            Nickname for ${username} (optional)
+                            <input
+                              aria-label="Nickname for ${username}"
+                              data-peer=${username}
+                              .value=${nickname}
+                              @change=${this.handleNicknameChange}
+                            />
+                          </label>
+                        </li>
+                      `,
+                    )}
+                  </ul>
+                `
+              : ""}
+            <div class="message-actions">
+              ${this.hasMoreMessages
+                ? html`
+                    <button
+                      type="button"
+                      aria-label="Load older messages"
+                      ?disabled=${this.isLoadingMessages}
+                      @click=${this.handleLoadOlder}
+                    >
+                      ${this.isLoadingMessages
+                        ? "Loading…"
+                        : "Load older messages"}
+                    </button>
+                  `
+                : ""}
+              ${this.authResult?.canReadMessages && !this.canRetryMessages
+                ? html`
+                    <button
+                      type="button"
+                      aria-label="Refresh messages"
+                      ?disabled=${this.isLoadingMessages}
+                      @click=${this.handleRefreshMessages}
+                    >
+                      Refresh messages
+                    </button>
+                  `
+                : ""}
+              ${this.canRetryMessages
+                ? html`
+                    <button
+                      type="button"
+                      @click=${this.handleRetryMessages}
+                    >
+                      Retry loading messages
+                    </button>
+                  `
+                : ""}
+            </div>
+          </section>
           <section aria-labelledby="account-heading">
             <h2 id="account-heading">Account</h2>
             <form class="auth-form" @submit=${this.handleSubmit}>
@@ -221,6 +383,15 @@ export class MessengerApp extends LitElement {
                         ? "Available"
                         : "Unavailable"}
                     </p>
+                    ${!this.authResult.canReadMessages
+                      ? html`
+                          <p role="alert">
+                            Message access is unavailable. Use a token with
+                            message access.
+                            <a href="#account-heading">Review account access</a>
+                          </p>
+                        `
+                      : ""}
                     <p>
                       Sending:
                       ${this.authResult.canSend ? "Available" : "Unavailable"}
@@ -256,21 +427,199 @@ export class MessengerApp extends LitElement {
       const result = await this.authenticator.authenticate(token);
       await this.tokenStore.saveToken(token);
       this.authResult = result;
+      this.activeToken = token;
+      await this.useAuthenticatedAccount(result.username);
       this.statusMessage = "Token validated and saved.";
       form.reset();
+      await this.loadRecentMessages();
     } catch (error) {
       this.statusMessage = errorMessage(error);
     } finally {
       this.isSubmitting = false;
     }
   };
+
+  private readonly handleLoadOlder = (): void => {
+    void this.loadMessages(this.messageCache.page + 1);
+  };
+
+  private readonly handleRetryMessages = (): void => {
+    void this.loadMessages(this.retryPage);
+  };
+
+  private readonly handleRefreshMessages = (): void => {
+    void this.loadMessages(1);
+  };
+
+  private readonly handleNicknameChange = async (event: Event): Promise<void> => {
+    const input = event.currentTarget as HTMLInputElement;
+    const username = input.dataset.peer;
+    if (!username) return;
+
+    const nickname = input.value.trim();
+    const nicknames = { ...this.messageCache.nicknames };
+    if (nickname) {
+      nicknames[username] = nickname;
+    } else {
+      delete nicknames[username];
+    }
+    this.messageCache = { ...this.messageCache, nicknames };
+
+    if (!this.messageStore) {
+      this.messagesStatus = "Nickname storage is not configured.";
+      return;
+    }
+
+    try {
+      await this.messageStore.save(this.messageCache);
+      this.messagesStatus = nickname
+        ? `Nickname saved for ${username}.`
+        : `Nickname removed for ${username}.`;
+    } catch (error) {
+      this.messagesStatus = `Nickname could not be saved: ${errorMessage(error)}`;
+    }
+  };
+
+  private get hasMoreMessages(): boolean {
+    return (
+      this.messageCache.page > 0 &&
+      this.messageCache.page * this.messageCache.pageSize <
+        this.messageCache.total
+    );
+  }
+
+  private getConversations(): Array<{
+    username: string;
+    nickname: string;
+    message: C3Message;
+  }> {
+    const username =
+      this.authResult?.username ?? this.messageCache.username;
+    const messages = [...this.messageCache.messages].sort((a, b) =>
+      b.timestamp.localeCompare(a.timestamp),
+    );
+    const conversations = new Map<
+      string,
+      { username: string; nickname: string; message: C3Message }
+    >();
+
+    for (const message of messages) {
+      let peerUsername: string | null;
+      if (username && message.sender?.username === username) {
+        peerUsername = message.recipient.username;
+      } else if (username && message.recipient.username === username) {
+        peerUsername = message.sender?.username ?? null;
+      } else {
+        peerUsername = message.sender?.username ?? message.recipient.username;
+      }
+
+      if (!peerUsername || peerUsername === username) continue;
+      if (!conversations.has(peerUsername)) {
+        conversations.set(peerUsername, {
+          username: peerUsername,
+          nickname: this.messageCache.nicknames[peerUsername] ?? "",
+          message,
+        });
+      }
+    }
+
+    return [...conversations.values()];
+  }
+
+  private async useAuthenticatedAccount(
+    username: string | null,
+  ): Promise<void> {
+    if (
+      username &&
+      this.messageCache.username &&
+      username !== this.messageCache.username
+    ) {
+      this.messageCache = createEmptyMessageCache(username);
+      if (this.messageStore) {
+        await this.messageStore.save(this.messageCache);
+      }
+      return;
+    }
+
+    this.messageCache = {
+      ...this.messageCache,
+      username: username ?? this.messageCache.username,
+    };
+  }
+
+  private async loadRecentMessages(): Promise<void> {
+    if (!this.authResult?.canReadMessages) {
+      this.messagesStatus =
+        "Message access is unavailable. Use a token with message access.";
+      return;
+    }
+    await this.loadMessages(1);
+  }
+
+  private async loadMessages(page: number): Promise<void> {
+    if (!this.activeToken || !this.messageClient) {
+      this.messagesStatus = "Message loading is not configured.";
+      return;
+    }
+
+    this.isLoadingMessages = true;
+    this.canRetryMessages = false;
+    this.retryPage = page;
+    this.messagesStatus =
+      page === 1 ? "Loading recent Messages…" : "Loading older Messages…";
+
+    try {
+      const result = await this.messageClient.listMessages(
+        this.activeToken,
+        page,
+      );
+      const messages =
+        page === 1
+          ? result.data
+          : [...this.messageCache.messages, ...result.data];
+      this.messageCache = {
+        ...this.messageCache,
+        messages: messages.sort((a, b) =>
+          b.timestamp.localeCompare(a.timestamp),
+        ),
+        username:
+          this.authResult?.username ?? this.messageCache.username,
+        page: result.pagination.page,
+        pageSize: result.pagination.pageSize,
+        total: result.pagination.total,
+      };
+      this.messagesStatus =
+        this.messageCache.messages.length > 0
+          ? `${this.messageCache.messages.length} Messages loaded.`
+          : "No recent Messages.";
+
+      if (this.messageStore) {
+        try {
+          await this.messageStore.save(this.messageCache);
+        } catch (error) {
+          this.messagesStatus = `Messages loaded, but could not be saved for offline use: ${errorMessage(error)}`;
+        }
+      }
+    } catch (error) {
+      this.messagesStatus =
+        error instanceof C3ApiError && error.status === 403
+          ? error.message
+          : `Messages could not be loaded: ${errorMessage(error)}`;
+      if (this.messageCache.messages.length > 0) {
+        this.messagesStatus += " Showing saved Messages.";
+      }
+      this.canRetryMessages = true;
+    } finally {
+      this.isLoadingMessages = false;
+    }
+  }
 }
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
   }
-  return "The token could not be validated.";
+  return "An unexpected error occurred.";
 }
 
 if (!customElements.get("messenger-app")) {

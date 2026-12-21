@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createC3Authenticator } from "./c3-auth";
+import { createC3MessageClient } from "./c3-messages";
 import { createc3Transport } from "./c3-transport";
 import "./messenger-app";
-import { requestUrlFromInput } from "./test-helpers";
+import {
+  emptyMessageListResponse,
+  forbiddenMessageResponse,
+  requestUrlFromInput,
+} from "./test-helpers";
+import { createBrowserMessageStore } from "./message-store";
 import { createBrowserTokenStore } from "./token-store";
 
 describe("40C3 Messenger shell", () => {
@@ -59,7 +65,7 @@ describe("40C3 Messenger shell", () => {
               can_send: true,
             });
           }
-          return Response.json({ data: [] });
+          return emptyMessageListResponse();
         },
       }),
     );
@@ -106,7 +112,7 @@ describe("40C3 Messenger shell", () => {
               can_send: false,
             });
           }
-          return new Response(null, { status: 403 });
+          return forbiddenMessageResponse();
         },
       }),
     );
@@ -132,6 +138,10 @@ describe("40C3 Messenger shell", () => {
 
     const appText = root?.textContent?.replace(/\s+/g, " ");
     expect(appText).toContain("Message access: Unavailable");
+    expect(root?.querySelector('[role="alert"]')?.textContent).toContain(
+      "Message access is unavailable.",
+    );
+    expect(root?.querySelector('a[href="#account-heading"]')).not.toBeNull();
   });
 
   it("revalidates a saved token when the app loads", async () => {
@@ -154,7 +164,7 @@ describe("40C3 Messenger shell", () => {
               can_send: true,
             });
           }
-          return Response.json({ data: [] });
+          return emptyMessageListResponse();
         },
       }),
     );
@@ -165,7 +175,379 @@ describe("40C3 Messenger shell", () => {
 
     expect(app.shadowRoot?.textContent).toContain("Saved token validated.");
   });
+
+  it("loads paginated messages and groups them by peer username", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const pageOne = [
+      createMessage(
+        "message-1",
+        "ada",
+        "lin",
+        "2026-12-21T14:00:00Z",
+        "Latest from Lin",
+        "Latest Lin preview",
+      ),
+      createMessage(
+        "message-2",
+        "mo",
+        "ada",
+        "2026-12-21T13:00:00Z",
+        "From Mo",
+        "Mo preview",
+      ),
+      ...Array.from({ length: 23 }, (_, index) =>
+        createMessage(
+          `older-${index}`,
+          "ada",
+          "lin",
+          `2026-12-20T12:${String(index).padStart(2, "0")}:00Z`,
+          "Older from Lin",
+          "Older Lin preview",
+        ),
+      ),
+    ];
+    const pageTwo = [
+      createMessage(
+        "message-26",
+        "ada",
+        "zara",
+        "2026-12-19T12:00:00Z",
+        "From Zara",
+        "Zara preview",
+      ),
+    ];
+    const requests: Array<{ url: URL; authorization: string | null }> = [];
+    const transport = createc3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        const headers = new Headers(init?.headers);
+        requests.push({
+          url,
+          authorization: headers.get("Authorization"),
+        });
+
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+
+        const page = Number(url.searchParams.get("page") ?? 1);
+        return Response.json({
+          data: page === 1 ? pageOne : pageTwo,
+          pagination: { page_size: 25, page, total: 26 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Latest Lin preview");
+
+    const root = app.shadowRoot;
+    expect(root?.querySelectorAll(".conversation")).toHaveLength(2);
+    expect(
+      Array.from(root?.querySelectorAll(".conversation h3") ?? []).map(
+        (heading) => heading.textContent,
+      ),
+    ).toEqual(["lin", "mo"]);
+
+    await waitForEnabledButton(app, 'button[aria-label="Load older messages"]');
+    const loadOlder = root?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Load older messages"]',
+    );
+    expect(loadOlder).not.toBeNull();
+    loadOlder?.click();
+    await waitForText(app, "Zara preview");
+
+    const messagePages = requests
+      .filter(
+        ({ url }) =>
+          url.pathname.endsWith("/messages/") &&
+          url.searchParams.get("pageSize") === "25",
+      )
+      .map(({ url }) => url.searchParams.get("page"));
+    expect(messagePages).toEqual(["1", "2"]);
+    expect(
+      requests
+        .filter(({ url }) => url.searchParams.get("pageSize") === "25")
+        .every(
+          ({ url }) =>
+            url.searchParams.get("sortBy") === "timestamp" &&
+            url.searchParams.get("sortOrder") === "desc",
+        ),
+    ).toBe(true);
+    expect(
+      requests
+        .filter(({ url }) => url.searchParams.get("pageSize") === "25")
+        .every(
+          ({ authorization }) =>
+            authorization === "Bearer participant-token",
+        ),
+    ).toBe(true);
+    expect(root?.querySelectorAll(".conversation")).toHaveLength(3);
+  });
+
+  it("keeps conversations and local nicknames available offline", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const messageDatabaseName = `${databaseName}-messages`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const messageStore = createBrowserMessageStore({
+      databaseName: messageDatabaseName,
+    });
+    const message = createMessage(
+      "cached-message",
+      "ada",
+      "lin",
+      "2026-12-21T14:00:00Z",
+      "Recent from Lin",
+      "Cached Lin preview",
+    );
+    const onlineTransport = createc3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        return Response.json({
+          data: [message],
+          pagination: { page_size: 25, page: 1, total: 1 },
+        });
+      },
+    });
+    const onlineApp = document.createElement("messenger-app");
+    onlineApp.authenticator = createC3Authenticator(onlineTransport);
+    onlineApp.messageClient = createC3MessageClient(onlineTransport);
+    onlineApp.messageStore = messageStore;
+    onlineApp.tokenStore = tokenStore;
+    document.body.append(onlineApp);
+
+    await waitForText(onlineApp, "Cached Lin preview");
+    await waitForMessageLoadingToFinish(onlineApp);
+
+    const nickname = onlineApp.shadowRoot?.querySelector<HTMLInputElement>(
+      'input[aria-label="Nickname for lin"]',
+    );
+    expect(nickname).not.toBeNull();
+    if (!nickname) return;
+    nickname.value = "Lin contact";
+    nickname.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForText(onlineApp, "Nickname saved for lin.");
+    onlineApp.remove();
+
+    const offlineTransport = createc3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async () => {
+        throw new Error("Network unavailable.");
+      },
+    });
+    const offlineApp = document.createElement("messenger-app");
+    offlineApp.authenticator = createC3Authenticator(offlineTransport);
+    offlineApp.messageClient = createC3MessageClient(offlineTransport);
+    offlineApp.messageStore = createBrowserMessageStore({
+      databaseName: messageDatabaseName,
+    });
+    offlineApp.tokenStore = createBrowserTokenStore({ databaseName });
+    document.body.append(offlineApp);
+
+    await waitForText(offlineApp, "Cached Lin preview");
+    await waitForText(
+      offlineApp,
+      "Could not refresh Messages. Showing saved Messages.",
+    );
+    expect(
+      offlineApp.shadowRoot?.querySelector(".conversation h3")?.textContent,
+    ).toBe("Lin contact");
+  });
+
+  it("shows a recoverable message-scope error when the list endpoint denies access", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    let denyMessageList = true;
+    const transport = createc3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        if (denyMessageList) return forbiddenMessageResponse();
+        return Response.json({
+          data: [
+            createMessage(
+              "recovered-message",
+              "ada",
+              "lin",
+              "2026-12-21T14:00:00Z",
+              "Recovered",
+              "Recovered preview",
+            ),
+          ],
+          pagination: { page_size: 25, page: 1, total: 1 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(
+      app,
+      "Message access is unavailable. Use a token with message access.",
+    );
+    await waitForMessageLoadingToFinish(app);
+    expect(app.shadowRoot?.textContent).not.toContain("No recent Messages.");
+
+    const retry = Array.from(
+      app.shadowRoot?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+    ).find((button) => button.textContent?.includes("Retry loading messages"));
+    expect(retry).not.toBeUndefined();
+    if (!retry) return;
+
+    denyMessageList = false;
+    retry.click();
+    await waitForText(app, "Recovered preview");
+
+    expect(app.shadowRoot?.textContent).toContain("Direct conversations");
+  });
+
+  it("shows loading and empty states while fetching the first message page", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    let resolveMessageList: ((response: Response) => void) | undefined;
+    const messageList = new Promise<Response>((resolve) => {
+      resolveMessageList = resolve;
+    });
+    let messageListRequestCount = 0;
+    const transport = createc3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        messageListRequestCount += 1;
+        if (messageListRequestCount > 1) {
+          return Response.json({
+            data: [
+              createMessage(
+                "new-message",
+                "ada",
+                "lin",
+                "2026-12-21T14:00:00Z",
+                "New message",
+                "New message preview",
+              ),
+            ],
+            pagination: { page_size: 25, page: 1, total: 1 },
+          });
+        }
+        return messageList;
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Loading recent Messages…");
+    expect(app.shadowRoot?.textContent).toContain("Direct conversations");
+    resolveMessageList?.(
+      Response.json({
+        data: [],
+        pagination: { page_size: 25, page: 1, total: 0 },
+      }),
+    );
+    await waitForText(app, "No recent Messages.");
+    await waitForMessageLoadingToFinish(app);
+
+    expect(app.shadowRoot?.querySelector(".conversation-list")).toBeNull();
+    const refresh = app.shadowRoot?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Refresh messages"]',
+    );
+    expect(refresh).not.toBeNull();
+    refresh?.click();
+    await waitForText(app, "New message preview");
+    expect(messageListRequestCount).toBe(2);
+  });
 });
+
+function createMessage(
+  id: string,
+  sender: string,
+  recipient: string,
+  timestamp: string,
+  subject: string,
+  body: string,
+) {
+  return {
+    id,
+    timestamp,
+    in_reply_to: null,
+    subject,
+    body,
+    sender: { username: sender },
+    recipient: { username: recipient },
+    read: false,
+    has_responded: false,
+  };
+}
 
 async function waitForText(
   app: HTMLElement & { updateComplete: Promise<unknown> },
@@ -180,4 +562,35 @@ async function waitForText(
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   throw new Error(`Timed out waiting for "${text}".`);
+}
+
+async function waitForEnabledButton(
+  app: HTMLElement & { updateComplete: Promise<unknown> },
+  selector: string,
+): Promise<void> {
+  const deadline = Date.now() + 1_000;
+  while (Date.now() < deadline) {
+    await app.updateComplete;
+    const button = app.shadowRoot?.querySelector<HTMLButtonElement>(selector);
+    if (button && !button.disabled) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`Timed out waiting for enabled button "${selector}".`);
+}
+
+async function waitForMessageLoadingToFinish(
+  app: HTMLElement & { updateComplete: Promise<unknown> },
+): Promise<void> {
+  const deadline = Date.now() + 1_000;
+  while (Date.now() < deadline) {
+    await app.updateComplete;
+    if (
+      !app.shadowRoot?.textContent?.includes("Loading recent Messages…") &&
+      !app.shadowRoot?.textContent?.includes("Loading older Messages…")
+    ) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("Timed out waiting for Messages to finish loading.");
 }

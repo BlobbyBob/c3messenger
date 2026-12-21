@@ -1,7 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { createC3Authenticator } from "./c3-auth";
 import { createc3Transport } from "./c3-transport";
-import { requestUrlFromInput } from "./test-helpers";
+import {
+  emptyMessageListResponse,
+  forbiddenMessageResponse,
+  requestUrlFromInput,
+} from "./test-helpers";
 
 describe("C3 authentication", () => {
   it("validates a token and reports message and send access", async () => {
@@ -31,7 +35,7 @@ describe("C3 authentication", () => {
               can_send: true,
             });
           }
-          return Response.json({ data: [] });
+          return emptyMessageListResponse();
         },
       }),
     );
@@ -119,7 +123,9 @@ function createMockAuthenticator({
             can_send: canSend,
           });
         }
-        return new Response(null, { status: messageStatus });
+        return messageStatus === 200
+          ? emptyMessageListResponse()
+          : forbiddenMessageResponse();
       },
     }),
   );
