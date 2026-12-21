@@ -10,6 +10,6 @@ if (!(app instanceof MessengerApp)) {
 }
 
 app.authenticator = createC3Authenticator(
-  createc3Transport({ baseUrl: "https://events.ccc.de/" }),
+  createc3Transport({ baseUrl: "https://api.events.ccc.de/" }),
 );
 app.tokenStore = createBrowserTokenStore();
