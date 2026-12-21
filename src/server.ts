@@ -1,6 +1,18 @@
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Database } from "bun:sqlite";
 import homepage from "../index.html";
+import { createC3Transport } from "./c3-transport";
+import {
+  createC3PushTokenVerifier,
+  createPushAccessStore,
+  createPushRelayApi,
+  parsePushTokenEncryptionKey,
+} from "./push-relay";
 
 const serviceWorkerResponse = await createServiceWorkerResponse();
+const pushRelayApi = await createPushRelayApiFromEnvironment();
 const manifestResponse = new Response(
   Bun.file(new URL("../manifest.webmanifest", import.meta.url)),
   {
@@ -31,6 +43,14 @@ const server = Bun.serve({
         { headers: { "Cache-Control": "no-store" } },
       ),
     "/service-worker.js": serviceWorkerResponse,
+    "/api/push-config": {
+      GET: (request) => pushRelayApi(request),
+    },
+    "/api/push-access": {
+      GET: (request) => pushRelayApi(request),
+      PUT: (request) => pushRelayApi(request),
+      DELETE: (request) => pushRelayApi(request),
+    },
   },
 });
 
@@ -69,6 +89,39 @@ function createServiceWorkerResponseFromFile(worker: Bun.BunFile): Response {
       "Cache-Control": "no-cache",
       "Content-Type": "text/javascript; charset=utf-8",
     },
+  });
+}
+
+async function createPushRelayApiFromEnvironment(): Promise<
+  (request: Request) => Promise<Response>
+> {
+  const encryptionKeyValue = Bun.env.PUSH_TOKEN_ENCRYPTION_KEY;
+  if (!encryptionKeyValue) {
+    return async () =>
+      Response.json(
+        { error: "Push relay storage is not configured." },
+        { status: 503 },
+      );
+  }
+
+  const databasePath =
+    Bun.env.PUSH_RELAY_DATABASE_PATH ??
+    fileURLToPath(new URL("../data/40c3-push-relay.sqlite", import.meta.url));
+  if (databasePath !== ":memory:") {
+    mkdirSync(dirname(resolve(databasePath)), { recursive: true });
+  }
+  const database = new Database(databasePath);
+  const store = await createPushAccessStore(
+    database,
+    parsePushTokenEncryptionKey(encryptionKeyValue),
+  );
+  const transport = createC3Transport({
+    baseUrl: "https://api.events.ccc.de/",
+  });
+  return createPushRelayApi({
+    store,
+    verifyToken: createC3PushTokenVerifier(transport),
+    vapidPublicKey: Bun.env.PUSH_VAPID_PUBLIC_KEY ?? null,
   });
 }
 

@@ -24,6 +24,10 @@ import {
   type OutboxMessageStatus,
 } from "./outbox-store";
 import { isRecord } from "./guards";
+import type {
+  PushAccessClient,
+  PushAccessState,
+} from "./push-access";
 import type { PwaCapabilities } from "./pwa";
 import type { TokenStore } from "./token-store";
 
@@ -68,10 +72,15 @@ export class MessengerApp extends LitElement {
     draftStore: { attribute: false },
     pwaCapabilities: { attribute: false },
     onApplyPwaUpdate: { attribute: false },
+    pushAccessClient: { attribute: false },
     tokenStore: { attribute: false },
     pwaStatus: { state: true },
     pwaUpdateAvailable: { state: true },
     pwaUpdateApplying: { state: true },
+    pushAccessState: { state: true },
+    pushAccessKnown: { state: true },
+    pushAccessStatus: { state: true },
+    isChangingPushAccess: { state: true },
     authResult: { state: true },
     statusMessage: { state: true },
     messageCache: { state: true },
@@ -370,10 +379,15 @@ export class MessengerApp extends LitElement {
   declare draftStore: DraftStore | undefined;
   declare pwaCapabilities: PwaCapabilities;
   declare onApplyPwaUpdate: (() => void) | undefined;
+  declare pushAccessClient: PushAccessClient | undefined;
   declare tokenStore: TokenStore | undefined;
   declare pwaStatus: string;
   declare pwaUpdateAvailable: boolean;
   declare private pwaUpdateApplying: boolean;
+  declare private pushAccessState: PushAccessState;
+  declare private pushAccessKnown: boolean;
+  declare private pushAccessStatus: string;
+  declare private isChangingPushAccess: boolean;
   declare private authResult: C3AuthResult | null;
   declare private statusMessage: string;
   declare private messageCache: MessageCache;
@@ -399,6 +413,7 @@ export class MessengerApp extends LitElement {
   private draftSaveError: unknown | null;
   private draftLoadError: unknown | null;
   private draftReady: Promise<void>;
+  private pushAccessRefreshGeneration: number;
 
   constructor() {
     super();
@@ -409,6 +424,14 @@ export class MessengerApp extends LitElement {
     this.pwaStatus = "";
     this.pwaUpdateAvailable = false;
     this.pwaUpdateApplying = false;
+    this.pushAccessState = {
+      enabled: false,
+      deviceCount: 0,
+      localConsent: false,
+    };
+    this.pushAccessKnown = false;
+    this.pushAccessStatus = "";
+    this.isChangingPushAccess = false;
     this.messagesStatus = "Connect to load recent Messages.";
     this.isLoadingMessages = false;
     this.isSynchronizingMessages = false;
@@ -431,6 +454,7 @@ export class MessengerApp extends LitElement {
     this.draftSaveError = null;
     this.draftLoadError = null;
     this.draftReady = Promise.resolve();
+    this.pushAccessRefreshGeneration = 0;
   }
 
   connectedCallback(): void {
@@ -518,6 +542,7 @@ export class MessengerApp extends LitElement {
       }
 
       await this.useAuthenticatedAccount(this.authResult.username);
+      await this.refreshPushAccess(token);
       if (authenticatedOnline) {
         this.statusMessage = "Saved token validated.";
         await this.loadRecentMessages();
@@ -552,6 +577,7 @@ export class MessengerApp extends LitElement {
           <a class="brand" href="#main-content">40C3 Messenger</a>
           <nav aria-label="Primary">
             <a href="#main-content" aria-current="page">Messages</a>
+            <a href="#push-settings">Settings</a>
           </nav>
         </header>
         <section class="pwa-status" aria-label="App capabilities">
@@ -908,6 +934,75 @@ export class MessengerApp extends LitElement {
                 `
               : ""}
           </section>
+          <section id="push-settings" aria-labelledby="push-settings-heading">
+            <h2 id="push-settings-heading">Push notifications</h2>
+            <p>
+              When enabled, your 40C3 API token is stored by a relay server.
+              The relay polls for new Messages about every 2.5 minutes. Message
+              contents pass through the relay temporarily and are not stored.
+              The relay keeps your token and subscription until you turn push
+              off.
+              Turning this off from any device removes access everywhere.
+              Checking shared access sends your token to the relay only to read
+              its status; it does not enroll this device.
+            </p>
+            <p role="status" aria-live="polite" aria-atomic="true">
+              ${this.pushAccessStatus ||
+              (this.pushAccessState.enabled
+                ? `Push notifications are enabled on ${this.pushAccessState.deviceCount} ${this.pushAccessState.deviceCount === 1 ? "device" : "devices"}.`
+                : this.pushAccessState.localConsent || this.pushAccessKnown
+                  ? "Push notifications are off."
+                  : "Push access has not been checked on this device.")}
+            </p>
+            ${this.authResult
+              ? html`
+                  ${!this.pushAccessState.localConsent &&
+                  this.pushAccessClient
+                    ? html`
+                        <button
+                          type="button"
+                          aria-label="Check shared push access"
+                          ?disabled=${this.isChangingPushAccess}
+                          @click=${this.handleCheckPushAccess}
+                        >
+                          ${this.isChangingPushAccess
+                            ? "Checking…"
+                            : "Check shared push access"}
+                        </button>
+                      `
+                    : ""}
+                  ${this.pushAccessState.enabled
+                    ? html`
+                    <button
+                      type="button"
+                      aria-label="Turn off push notifications"
+                      ?disabled=${this.isChangingPushAccess}
+                      @click=${this.handleDisablePush}
+                    >
+                      Turn off push notifications
+                    </button>
+                  `
+                    : this.pwaCapabilities.pushSupported &&
+                        this.pushAccessClient
+                      ? html`
+                    <button
+                      type="button"
+                      aria-label="Send access token to server for push notifications"
+                      ?disabled=${this.isChangingPushAccess}
+                      @click=${this.handleEnablePush}
+                    >
+                      ${this.isChangingPushAccess
+                        ? "Enabling…"
+                        : "Send access token to server for push notifications"}
+                    </button>
+                  `
+                      : html`<p>
+                          Push notifications are not supported in this browser
+                          or installation.
+                        </p>`}
+                `
+              : html`<p>Connect an account to manage push notifications.</p>`}
+          </section>
         </main>
       </div>
     `;
@@ -939,6 +1034,29 @@ export class MessengerApp extends LitElement {
 
     try {
       const result = await this.authenticator.authenticate(token);
+      const previousToken = this.activeToken;
+      if (previousToken && previousToken !== token) {
+        if (this.pushAccessClient) {
+          if (await this.pushAccessClient.hasLocalConsent(previousToken)) {
+            const previousPushState =
+              this.pushAccessKnown && this.pushAccessState.localConsent
+                ? this.pushAccessState
+                : await this.pushAccessClient.getState(previousToken);
+            this.pushAccessState = previousPushState;
+            this.pushAccessKnown = previousPushState.localConsent;
+            if (previousPushState.enabled) {
+              this.pushAccessState = await this.pushAccessClient.replaceToken(
+                previousToken,
+                token,
+              );
+            }
+          }
+        } else if (this.pushAccessState.enabled) {
+          throw new Error(
+            "Push access could not be synchronized because the relay client is unavailable.",
+          );
+        }
+      }
       await this.tokenStore.saveToken(token);
       await this.tokenStore.saveAuthResult(token, result);
       this.cancelHistorySync();
@@ -948,6 +1066,9 @@ export class MessengerApp extends LitElement {
       await this.useAuthenticatedAccount(result.username);
       this.statusMessage = "Token validated and saved.";
       form.reset();
+      if (previousToken !== token && !this.pushAccessState.enabled) {
+        await this.refreshPushAccess(token);
+      }
       await this.loadRecentMessages();
     } catch (error) {
       this.statusMessage = errorMessage(error);
@@ -980,6 +1101,109 @@ export class MessengerApp extends LitElement {
       this.pwaStatus = `The app could not be updated: ${errorMessage(error)}`;
     }
   };
+
+  private readonly handleEnablePush = async (): Promise<void> => {
+    const token = this.activeToken;
+    if (!token || !this.pushAccessClient || this.isChangingPushAccess) return;
+
+    this.isChangingPushAccess = true;
+    this.pushAccessRefreshGeneration += 1;
+    this.pushAccessStatus = "";
+    try {
+      this.pushAccessState = await this.pushAccessClient.enable(token);
+      this.pushAccessKnown = true;
+    } catch (error) {
+      this.pushAccessStatus = `Push enrollment failed: ${errorMessage(error)}`;
+    } finally {
+      this.isChangingPushAccess = false;
+    }
+  };
+
+  private readonly handleCheckPushAccess = async (): Promise<void> => {
+    const token = this.activeToken;
+    if (!token || !this.pushAccessClient || this.isChangingPushAccess) return;
+
+    this.isChangingPushAccess = true;
+    this.pushAccessRefreshGeneration += 1;
+    this.pushAccessStatus = "Checking shared push access…";
+    try {
+      this.pushAccessState = await this.pushAccessClient.checkState(token);
+      this.pushAccessKnown = true;
+      this.pushAccessStatus = "";
+    } catch (error) {
+      this.pushAccessStatus = `Push access could not be checked: ${errorMessage(error)}`;
+    } finally {
+      this.isChangingPushAccess = false;
+    }
+  };
+
+  private readonly handleDisablePush = async (): Promise<void> => {
+    const token = this.activeToken;
+    if (!token || !this.pushAccessClient || this.isChangingPushAccess) return;
+
+    this.isChangingPushAccess = true;
+    this.pushAccessRefreshGeneration += 1;
+    this.pushAccessStatus = "";
+    try {
+      this.pushAccessState = await this.pushAccessClient.revoke(token);
+      this.pushAccessKnown = true;
+    } catch (error) {
+      this.pushAccessStatus = `Push access could not be removed: ${errorMessage(error)}`;
+    } finally {
+      this.isChangingPushAccess = false;
+    }
+  };
+
+  private async refreshPushAccess(token: string): Promise<void> {
+    const generation = ++this.pushAccessRefreshGeneration;
+    if (!this.pushAccessClient) {
+      this.pushAccessKnown = false;
+      return;
+    }
+
+    try {
+      const localConsent = await this.pushAccessClient.hasLocalConsent(token);
+      if (
+        generation !== this.pushAccessRefreshGeneration ||
+        token !== this.activeToken
+      ) {
+        return;
+      }
+      if (!localConsent) {
+        this.pushAccessState = {
+          enabled: false,
+          deviceCount: 0,
+          localConsent: false,
+        };
+        this.pushAccessKnown = false;
+        this.pushAccessStatus = "";
+        return;
+      }
+      this.pushAccessState = {
+        ...this.pushAccessState,
+        localConsent: true,
+      };
+      const state = await this.pushAccessClient.getState(token);
+      if (
+        generation !== this.pushAccessRefreshGeneration ||
+        token !== this.activeToken
+      ) {
+        return;
+      }
+      this.pushAccessState = state;
+      this.pushAccessKnown = this.pushAccessState.localConsent;
+      this.pushAccessStatus = "";
+    } catch (error) {
+      if (
+        generation !== this.pushAccessRefreshGeneration ||
+        token !== this.activeToken
+      ) {
+        return;
+      }
+      this.pushAccessKnown = false;
+      this.pushAccessStatus = `Push access could not be checked: ${errorMessage(error)}`;
+    }
+  }
 
   private readonly handleDraftInput = (event: Event): void => {
     const form = (event.currentTarget as HTMLElement).closest("form");
@@ -1188,11 +1412,13 @@ export class MessengerApp extends LitElement {
 
   private readonly handleResume = (): void => {
     void this.resumeOutbox();
+    if (this.activeToken) void this.refreshPushAccess(this.activeToken);
   };
 
   private readonly handlePageVisibility = (): void => {
     if (document.visibilityState === "visible") {
       void this.resumeOutbox();
+      if (this.activeToken) void this.refreshPushAccess(this.activeToken);
     }
   };
 

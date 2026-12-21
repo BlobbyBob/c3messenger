@@ -8,6 +8,10 @@ import { createBrowserDraftStore } from "./draft-store";
 import { MessengerApp } from "./messenger-app";
 import { createBrowserTokenStore } from "./token-store";
 import { isRecord } from "./guards";
+import {
+  createBrowserPushAccessClient,
+  createBrowserPushConsentStore,
+} from "./push-access";
 import { createPwaLifecycle, detectPwaCapabilities } from "./pwa";
 
 const app = document.querySelector("messenger-app");
@@ -37,6 +41,13 @@ app.pwaCapabilities = detectPwaCapabilities({
   serviceWorker: "serviceWorker" in navigator && !!navigator.serviceWorker,
   notifications: typeof Notification !== "undefined",
   pushManager: typeof PushManager !== "undefined",
+});
+app.pushAccessClient = createBrowserPushAccessClient({
+  notification:
+    typeof Notification === "undefined" ? undefined : Notification,
+  serviceWorker:
+    "serviceWorker" in navigator ? navigator.serviceWorker : undefined,
+  consentStore: createBrowserPushConsentStore(window.localStorage),
 });
 
 const pwaLifecycle = createPwaLifecycle({
