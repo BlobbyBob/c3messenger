@@ -22,6 +22,13 @@ interface MessageLoadResult {
   };
 }
 
+interface DirectConversation {
+  username: string | null;
+  displayName: string;
+  nickname: string;
+  messages: CachedMessage[];
+}
+
 export class MessengerApp extends LitElement {
   static properties = {
     authenticator: { attribute: false },
@@ -317,12 +324,12 @@ export class MessengerApp extends LitElement {
                     aria-label="Recent Direct conversations"
                   >
                     ${conversations.map(
-                      ({ username, nickname, messages }) => html`
+                      ({ username, displayName, nickname, messages }) => html`
                         <li class="conversation">
-                          <h3>${nickname || username}</h3>
+                          <h3>${nickname || displayName}</h3>
                           <ul
                             class="conversation-messages"
-                            aria-label="Messages with ${username}"
+                            aria-label="Messages with ${displayName}"
                           >
                             ${messages.map(
                               (message) => html`
@@ -336,15 +343,19 @@ export class MessengerApp extends LitElement {
                               `,
                             )}
                           </ul>
-                          <label class="nickname-field">
-                            Nickname for ${username} (optional)
-                            <input
-                              aria-label="Nickname for ${username}"
-                              data-peer=${username}
-                              .value=${nickname}
-                              @change=${this.handleNicknameChange}
-                            />
-                          </label>
+                          ${username
+                            ? html`
+                                <label class="nickname-field">
+                                  Nickname for ${username} (optional)
+                                  <input
+                                    aria-label="Nickname for ${username}"
+                                    data-peer=${username}
+                                    .value=${nickname}
+                                    @change=${this.handleNicknameChange}
+                                  />
+                                </label>
+                              `
+                            : ""}
                         </li>
                       `,
                     )}
@@ -526,17 +537,16 @@ export class MessengerApp extends LitElement {
   }
 
   private getConversations(): Array<{
-    username: string;
+    username: string | null;
+    displayName: string;
     nickname: string;
     messages: CachedMessage[];
   }> {
     const username =
       this.authResult?.username ?? this.messageCache.username;
     const messages = [...this.messageCache.messages].sort(newestFirst);
-    const conversations = new Map<
-      string,
-      { username: string; nickname: string; messages: CachedMessage[] }
-    >();
+    const conversations = new Map<string, DirectConversation>();
+    let unknownConversationIndex = 0;
 
     for (const message of messages) {
       let peerUsername: string | null;
@@ -554,14 +564,22 @@ export class MessengerApp extends LitElement {
           : null;
       }
 
-      if (!peerUsername || peerUsername === username) continue;
-      const conversation = conversations.get(peerUsername);
+      if (peerUsername === username) peerUsername = null;
+      const conversationKey =
+        peerUsername === null
+          ? `unknown:${unknownConversationIndex++}`
+          : `peer:${peerUsername}`;
+      const conversation = conversations.get(conversationKey);
       if (conversation) {
         conversation.messages.push(message);
       } else {
-        conversations.set(peerUsername, {
+        conversations.set(conversationKey, {
           username: peerUsername,
-          nickname: this.messageCache.nicknames[peerUsername] ?? "",
+          displayName: peerUsername ?? "Unknown participant",
+          nickname:
+            peerUsername === null
+              ? ""
+              : this.messageCache.nicknames[peerUsername] ?? "",
           messages: [message],
         });
       }
