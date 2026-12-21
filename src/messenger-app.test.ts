@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createC3Authenticator } from "./c3-auth";
 import { createC3MessageClient } from "./c3-messages";
-import { createc3Transport } from "./c3-transport";
+import { createC3Transport } from "./c3-transport";
 import "./messenger-app";
 import {
   emptyMessageListResponse,
@@ -52,7 +52,7 @@ describe("40C3 Messenger shell", () => {
       databaseName: `40c3-messenger-app-test-${crypto.randomUUID()}`,
     });
     const authenticator = createC3Authenticator(
-      createc3Transport({
+      createC3Transport({
         baseUrl: "https://api.c3.test/",
         fetchImpl: async (input, init) => {
           const url = requestUrlFromInput(input);
@@ -99,7 +99,7 @@ describe("40C3 Messenger shell", () => {
   it("shows message access and sending as unavailable when the API denies both", async () => {
     const app = document.createElement("messenger-app");
     app.authenticator = createC3Authenticator(
-      createc3Transport({
+      createC3Transport({
         baseUrl: "https://api.c3.test/",
         fetchImpl: async (input, init) => {
           const url = requestUrlFromInput(input);
@@ -151,7 +151,7 @@ describe("40C3 Messenger shell", () => {
 
     const app = document.createElement("messenger-app");
     app.authenticator = createC3Authenticator(
-      createc3Transport({
+      createC3Transport({
         baseUrl: "https://api.c3.test/",
         fetchImpl: async (input, init) => {
           const url = requestUrlFromInput(input);
@@ -227,7 +227,7 @@ describe("40C3 Messenger shell", () => {
       ),
     ];
     const requests: Array<{ url: URL; authorization: string | null }> = [];
-    const transport = createc3Transport({
+    const transport = createC3Transport({
       baseUrl: "https://api.c3.test/",
       fetchImpl: async (input, init) => {
         const url = requestUrlFromInput(input);
@@ -345,7 +345,7 @@ describe("40C3 Messenger shell", () => {
       "Received preview",
     );
     const requests: URL[] = [];
-    const transport = createc3Transport({
+    const transport = createC3Transport({
       baseUrl: "https://api.c3.test/",
       fetchImpl: async (input, init) => {
         const url = requestUrlFromInput(input);
@@ -422,7 +422,7 @@ describe("40C3 Messenger shell", () => {
       "Recent from Lin",
       "Cached Lin preview",
     );
-    const onlineTransport = createc3Transport({
+    const onlineTransport = createC3Transport({
       baseUrl: "https://api.c3.test/",
       fetchImpl: async (input, init) => {
         const url = requestUrlFromInput(input);
@@ -464,7 +464,7 @@ describe("40C3 Messenger shell", () => {
     await waitForText(onlineApp, "Nickname saved for lin.");
     onlineApp.remove();
 
-    const offlineTransport = createc3Transport({
+    const offlineTransport = createC3Transport({
       baseUrl: "https://api.c3.test/",
       fetchImpl: async () => {
         throw new Error("Network unavailable.");
@@ -496,7 +496,7 @@ describe("40C3 Messenger shell", () => {
     const tokenStore = createBrowserTokenStore({ databaseName });
     await tokenStore.saveToken("participant-token");
     let denyMessageList = true;
-    const transport = createc3Transport({
+    const transport = createC3Transport({
       baseUrl: "https://api.c3.test/",
       fetchImpl: async (input, init) => {
         const url = requestUrlFromInput(input);
@@ -566,7 +566,7 @@ describe("40C3 Messenger shell", () => {
       resolveMessageList = resolve;
     });
     let messageListRequestCount = 0;
-    const transport = createc3Transport({
+    const transport = createC3Transport({
       baseUrl: "https://api.c3.test/",
       fetchImpl: async (input, init) => {
         const url = requestUrlFromInput(input);

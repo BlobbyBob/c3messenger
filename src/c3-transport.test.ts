@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { createc3Transport } from "./c3-transport";
+import { createC3Transport } from "./c3-transport";
 
 describe("C3 API transport", () => {
   it("sends requests through an injectable fetch boundary", async () => {
     let requestedUrl: URL | undefined;
     let requestInit: RequestInit | undefined;
-    const transport = createc3Transport({
+    const transport = createC3Transport({
       baseUrl: "https://api.c3.test/v1/",
       fetchImpl: async (input, init) => {
         requestedUrl = new URL(

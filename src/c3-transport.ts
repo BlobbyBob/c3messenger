@@ -12,7 +12,7 @@ export interface C3TransportOptions {
   fetchImpl?: FetchImplementation;
 }
 
-export function createc3Transport({
+export function createC3Transport({
   baseUrl,
   fetchImpl = globalThis.fetch,
 }: C3TransportOptions): C3Transport {

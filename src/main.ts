@@ -1,7 +1,7 @@
 import "./styles.css";
 import { createC3Authenticator } from "./c3-auth";
 import { createC3MessageClient } from "./c3-messages";
-import { createc3Transport } from "./c3-transport";
+import { createC3Transport } from "./c3-transport";
 import { createBrowserMessageStore } from "./message-store";
 import { MessengerApp } from "./messenger-app";
 import { createBrowserTokenStore } from "./token-store";
@@ -11,7 +11,7 @@ if (!(app instanceof MessengerApp)) {
   throw new Error("The messenger app element is missing.");
 }
 
-const transport = createc3Transport({
+const transport = createC3Transport({
   baseUrl: "https://api.events.ccc.de/",
 });
 app.authenticator = createC3Authenticator(transport);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createC3Authenticator } from "./c3-auth";
-import { createc3Transport } from "./c3-transport";
+import { createC3Transport } from "./c3-transport";
 import {
   emptyMessageListResponse,
   forbiddenMessageResponse,
@@ -15,7 +15,7 @@ describe("C3 authentication", () => {
       authorization: string | null;
     }> = [];
     const authenticator = createC3Authenticator(
-      createc3Transport({
+      createC3Transport({
         baseUrl: "https://api.c3.test/",
         fetchImpl: async (input, init) => {
           const url = requestUrlFromInput(input);
@@ -109,7 +109,7 @@ function createMockAuthenticator({
   const user = includeUsername ? { username } : {};
 
   return createC3Authenticator(
-    createc3Transport({
+    createC3Transport({
       baseUrl: "https://api.c3.test/",
       fetchImpl: async (input, init) => {
         const url = requestUrlFromInput(input);
