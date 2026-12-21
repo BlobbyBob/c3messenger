@@ -113,11 +113,14 @@ export function createC3MessageClient(
         throw new C3ApiError("The message send response was invalid.");
       }
 
-      if (!isRecord(responseBody) || !isC3Message(responseBody.data)) {
+      if (!isRecord(responseBody)) {
         throw new C3ApiError("The message send response was invalid.");
       }
 
-      return responseBody.data;
+      return parseMessage(
+        responseBody.data,
+        "The message send response was invalid.",
+      );
     },
   };
 }
@@ -189,19 +192,22 @@ function parseMessagePage(body: unknown, requestedPage: number): C3MessagePage {
   }
 
   return {
-    data: body.data.map(parseMessage),
+    data: body.data.map((message) => parseMessage(message)),
     pagination: { pageSize, page, total },
   };
 }
 
-function parseMessage(value: unknown): C3Message {
+function parseMessage(
+  value: unknown,
+  invalidMessage = "The message list response was invalid.",
+): C3Message {
   const id = isRecord(value) ? value.id : undefined;
   if (
     !isRecord(value) ||
     (id !== undefined && id !== null && typeof id !== "string") ||
     !isMessageContent(value)
   ) {
-    throw new C3ApiError("The message list response was invalid.");
+    throw new C3ApiError(invalidMessage);
   }
 
   return {

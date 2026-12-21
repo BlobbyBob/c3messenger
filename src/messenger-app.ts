@@ -475,9 +475,12 @@ export class MessengerApp extends LitElement {
                 autocomplete="new-password"
                 spellcheck="false"
                 required
-                ?disabled=${this.isSubmitting}
+                ?disabled=${this.isSubmitting || this.isSending}
               />
-              <button type="submit" ?disabled=${this.isSubmitting}>
+              <button
+                type="submit"
+                ?disabled=${this.isSubmitting || this.isSending}
+              >
                 ${this.isSubmitting ? "Checking token…" : "Connect"}
               </button>
             </form>
@@ -518,6 +521,11 @@ export class MessengerApp extends LitElement {
 
   private readonly handleSubmit = async (event: Event): Promise<void> => {
     event.preventDefault();
+    if (this.isSending) {
+      this.statusMessage = "Wait for the Message send to finish before changing accounts.";
+      return;
+    }
+
     const form = event.currentTarget as HTMLFormElement;
     const token = form.querySelector<HTMLInputElement>("#api-token")?.value.trim();
 

@@ -991,6 +991,117 @@ describe("40C3 Messenger shell", () => {
       app.remove();
     }
   });
+
+  it("keeps the active account unchanged while a Message send is pending", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("ada-token");
+    const authenticationTokens: string[] = [];
+    let resolvePendingSend: ((response: Response) => void) | undefined;
+    const pendingSend = new Promise<Response>((resolve) => {
+      resolvePendingSend = resolve;
+    });
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          const authorization = new Headers(init?.headers).get("Authorization");
+          if (authorization) authenticationTokens.push(authorization);
+          const username =
+            authorization === "Bearer bob-token" ? "bob" : "ada";
+          return Response.json({ data: { user: { username } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (init?.method === "POST") return pendingSend;
+        return url.searchParams.get("pageSize") === "1"
+          ? emptyMessageListResponse()
+          : emptyMessageListResponse(25);
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Sending: Available");
+    await waitForMessageLoadingToFinish(app);
+    const root = app.shadowRoot;
+    const recipient = root?.querySelector<HTMLInputElement>(
+      'input[name="recipient_username"]',
+    );
+    const body = root?.querySelector<HTMLTextAreaElement>(
+      'textarea[name="body"]',
+    );
+    const messageForm = root?.querySelector<HTMLFormElement>(
+      "form.message-form",
+    );
+    const accountInput = root?.querySelector<HTMLInputElement>("#api-token");
+    const accountForm = root?.querySelector<HTMLFormElement>("form.auth-form");
+    const connect = root?.querySelector<HTMLButtonElement>(
+      "form.auth-form button",
+    );
+    expect(recipient).not.toBeNull();
+    expect(body).not.toBeNull();
+    expect(messageForm).not.toBeNull();
+    expect(accountInput).not.toBeNull();
+    expect(accountForm).not.toBeNull();
+    expect(connect).not.toBeNull();
+    if (!recipient || !body || !messageForm || !accountInput || !accountForm) {
+      return;
+    }
+
+    recipient.value = "lin";
+    body.value = "Hello Lin";
+    messageForm.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await waitForText(app, "Sending Message…");
+    const accountChangeWasDisabled =
+      accountInput.disabled && Boolean(connect?.disabled);
+
+    accountInput.value = "bob-token";
+    accountForm.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    if (authenticationTokens.includes("Bearer bob-token")) {
+      await waitForText(app, "Signed in as bob");
+    }
+
+    expect(resolvePendingSend).not.toBeUndefined();
+    if (!resolvePendingSend) return;
+    resolvePendingSend(
+      Response.json(
+        {
+          data: {
+            id: "sent-message",
+            timestamp: "2026-12-21T15:00:00Z",
+            subject: "Hello Lin",
+            body: "Hello Lin",
+            sender: { username: "ada" },
+            recipient: { username: "lin" },
+          },
+        },
+        { status: 201 },
+      ),
+    );
+    await waitForText(app, "Message sent to lin.");
+
+    expect(accountChangeWasDisabled).toBe(true);
+    expect(authenticationTokens).toEqual(["Bearer ada-token"]);
+    expect(root?.textContent).toContain("Signed in as ada");
+    expect(
+      root?.querySelector(
+        'ul[aria-label="Recent Direct conversations"] > li > h3',
+      )?.textContent,
+    ).toBe("lin");
+  });
 });
 
 function createMessage(

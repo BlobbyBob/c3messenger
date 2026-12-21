@@ -93,6 +93,38 @@ describe("C3 messages", () => {
     });
   });
 
+  it("accepts a successful send response without a Message ID", async () => {
+    const client = createC3MessageClient(
+      createC3Transport({
+        baseUrl: "https://api.c3.test/",
+        fetchImpl: async () =>
+          Response.json(
+            {
+              data: {
+                timestamp: "2026-12-21T15:00:00Z",
+                subject: "Hello Lin",
+                body: "Hello Lin",
+                sender: { username: "ada" },
+                recipient: { username: "lin" },
+              },
+            },
+            { status: 201 },
+          ),
+      }),
+    );
+
+    await expect(
+      client.sendMessage("participant-token", "lin", "Hello Lin"),
+    ).resolves.toEqual({
+      id: null,
+      timestamp: "2026-12-21T15:00:00Z",
+      subject: "Hello Lin",
+      body: "Hello Lin",
+      sender: { username: "ada" },
+      recipient: { username: "lin" },
+    });
+  });
+
   it("explains the documented send failures and preserves Retry-After", async () => {
     const failures = [
       {
