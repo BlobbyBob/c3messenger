@@ -69,11 +69,19 @@ export function createPushRelayWorker({
   };
 
   const pollToken = async (target: PushPollTarget): Promise<void> => {
+    const subscriptions = await store.getSubscriptions(target.token);
+    if (subscriptions.length === 0) return;
+
     if (target.cursor === null) {
-      await store.saveCursor(
-        target.token,
-        await establishBaseline(target.token),
-      );
+      const baseline = await establishBaseline(target.token);
+      for (const subscription of subscriptions) {
+        await store.saveSubscriptionCursor(
+          target.token,
+          subscription.endpoint,
+          baseline,
+        );
+      }
+      await store.saveCursor(target.token, baseline);
       return;
     }
 
@@ -107,13 +115,17 @@ export function createPushRelayWorker({
 
     if (!foundCursor || newMessages.length === 0) return;
 
-    const subscriptions = await store.getSubscriptions(target.token);
-    if (subscriptions.length === 0) return;
-
+    const newCursor = cursorForMessage(newMessages[0]!);
     for (const subscription of subscriptions) {
+      if (subscription.cursor === newCursor) continue;
       await pushSender.send(subscription, newMessagesPushPayload);
+      await store.saveSubscriptionCursor(
+        target.token,
+        subscription.endpoint,
+        newCursor,
+      );
     }
-    await store.saveCursor(target.token, cursorForMessage(newMessages[0]!));
+    await store.saveCursor(target.token, newCursor);
   };
 
   const pollOnce = async (): Promise<void> => {

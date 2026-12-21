@@ -152,6 +152,51 @@ describe("push relay enrollment API", () => {
     ]);
   });
 
+  it("adds delivery cursors to an existing relay database", async () => {
+    const database = new Database(":memory:");
+    databases.push(database);
+    database.exec(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE push_tokens (
+        token_hash TEXT PRIMARY KEY,
+        encrypted_token BLOB NOT NULL,
+        cursor TEXT
+      );
+      CREATE TABLE push_subscriptions (
+        token_hash TEXT NOT NULL REFERENCES push_tokens(token_hash) ON DELETE CASCADE,
+        endpoint TEXT NOT NULL,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        PRIMARY KEY (token_hash, endpoint)
+      );
+    `);
+
+    const store = await createPushAccessStore(
+      database,
+      new Uint8Array(32).fill(37),
+    );
+    await store.register(
+      "existing-participant-token",
+      {
+        endpoint: "https://push.example.test/existing-device",
+        keys: { p256dh: "AQIDBA", auth: "BQYHCA" },
+      },
+      undefined,
+      "baseline:empty",
+    );
+
+    await expect(
+      store.getSubscriptions("existing-participant-token"),
+    ).resolves.toEqual([
+      {
+        endpoint: "https://push.example.test/existing-device",
+        keys: { p256dh: "AQIDBA", auth: "BQYHCA" },
+        cursor: "baseline:empty",
+      },
+    ]);
+    database.close();
+  });
+
   it("moves all devices and the cursor to a validated replacement token", async () => {
     const database = new Database(":memory:");
     databases.push(database);

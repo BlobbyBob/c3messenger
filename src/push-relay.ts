@@ -21,6 +21,10 @@ export interface PushSubscriptionData {
   };
 }
 
+export interface PushSubscriptionTarget extends PushSubscriptionData {
+  cursor: string | null;
+}
+
 export interface PushPollTarget {
   token: string;
   cursor: string | null;
@@ -37,8 +41,13 @@ export interface PushAccessStore {
   revoke(token: string): Promise<void>;
   getCursor(token: string): Promise<string | null>;
   saveCursor(token: string, cursor: string | null): Promise<void>;
+  saveSubscriptionCursor(
+    token: string,
+    endpoint: string,
+    cursor: string,
+  ): Promise<void>;
   getPollTargets(): Promise<PushPollTarget[]>;
-  getSubscriptions(token: string): Promise<PushSubscriptionData[]>;
+  getSubscriptions(token: string): Promise<PushSubscriptionTarget[]>;
 }
 
 export type PushTokenVerifier = (token: string) => Promise<void>;
@@ -55,6 +64,7 @@ interface SubscriptionRow {
   endpoint: string;
   p256dh: string;
   auth: string;
+  cursor: string | null;
 }
 
 interface TokenRow {
@@ -145,9 +155,16 @@ export async function createPushAccessStore(
       endpoint TEXT NOT NULL,
       p256dh TEXT NOT NULL,
       auth TEXT NOT NULL,
+      cursor TEXT,
       PRIMARY KEY (token_hash, endpoint)
     );
   `);
+  const subscriptionColumns = database
+    .query(`PRAGMA table_info(${subscriptionTable})`)
+    .all() as Array<{ name: string }>;
+  if (!subscriptionColumns.some(({ name }) => name === "cursor")) {
+    database.exec(`ALTER TABLE ${subscriptionTable} ADD COLUMN cursor TEXT;`);
+  }
 
   const fingerprint = async (token: string): Promise<string> => {
     const signature = await crypto.subtle.sign(
@@ -224,7 +241,7 @@ export async function createPushAccessStore(
           previousHash && previousHash !== tokenHash
             ? (database
                 .query(
-                  `SELECT endpoint, p256dh, auth FROM ${subscriptionTable} WHERE token_hash = ?`,
+                  `SELECT endpoint, p256dh, auth, cursor FROM ${subscriptionTable} WHERE token_hash = ?`,
                 )
                 .all(previousHash) as SubscriptionRow[])
             : null;
@@ -240,10 +257,13 @@ export async function createPushAccessStore(
 
         if (previousHash && previousHash !== tokenHash) {
           const insertSubscription = database.prepare(
-            `INSERT INTO ${subscriptionTable} (token_hash, endpoint, p256dh, auth)
-             VALUES (?, ?, ?, ?)
+            `INSERT INTO ${subscriptionTable} (token_hash, endpoint, p256dh, auth, cursor)
+             VALUES (?, ?, ?, ?, ?)
              ON CONFLICT(token_hash, endpoint)
-             DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth`,
+             DO UPDATE SET
+               p256dh = excluded.p256dh,
+               auth = excluded.auth,
+               cursor = COALESCE(${subscriptionTable}.cursor, excluded.cursor)`,
           );
           for (const previousSubscription of previousSubscriptions ?? []) {
             insertSubscription.run(
@@ -251,6 +271,7 @@ export async function createPushAccessStore(
               previousSubscription.endpoint,
               previousSubscription.p256dh,
               previousSubscription.auth,
+              previousSubscription.cursor,
             );
           }
           database
@@ -269,10 +290,13 @@ export async function createPushAccessStore(
         }
 
         if (subscription) {
+          const tokenRow = database
+            .query(`SELECT cursor FROM ${tokenTable} WHERE token_hash = ?`)
+            .get(tokenHash) as { cursor: string | null } | null;
           database
             .query(
-              `INSERT INTO ${subscriptionTable} (token_hash, endpoint, p256dh, auth)
-               VALUES (?, ?, ?, ?)
+              `INSERT INTO ${subscriptionTable} (token_hash, endpoint, p256dh, auth, cursor)
+               VALUES (?, ?, ?, ?, ?)
                ON CONFLICT(token_hash, endpoint)
                DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth`,
             )
@@ -281,6 +305,7 @@ export async function createPushAccessStore(
               subscription.endpoint,
               subscription.keys.p256dh,
               subscription.keys.auth,
+              tokenRow?.cursor ?? null,
             );
         }
       })();
@@ -311,6 +336,18 @@ export async function createPushAccessStore(
       }
     },
 
+    async saveSubscriptionCursor(token, endpoint, cursor) {
+      const tokenHash = await fingerprint(token);
+      const result = database
+        .query(
+          `UPDATE ${subscriptionTable} SET cursor = ? WHERE token_hash = ? AND endpoint = ?`,
+        )
+        .run(cursor, tokenHash, endpoint);
+      if (result.changes === 0) {
+        throw new Error("Push subscription is not registered for this token.");
+      }
+    },
+
     async getPollTargets() {
       const rows = database
         .query(
@@ -336,12 +373,13 @@ export async function createPushAccessStore(
       const tokenHash = await fingerprint(token);
       const rows = database
         .query(
-          `SELECT endpoint, p256dh, auth FROM ${subscriptionTable} WHERE token_hash = ?`,
+          `SELECT endpoint, p256dh, auth, cursor FROM ${subscriptionTable} WHERE token_hash = ?`,
         )
         .all(tokenHash) as SubscriptionRow[];
-      return rows.map(({ endpoint, p256dh, auth }) => ({
+      return rows.map(({ endpoint, p256dh, auth, cursor }) => ({
         endpoint,
         keys: { p256dh, auth },
+        cursor,
       }));
     },
   };

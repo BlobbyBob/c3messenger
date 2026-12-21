@@ -135,6 +135,74 @@ describe("push relay polling", () => {
     database.close();
   });
 
+  it("does not resend a successful device alert when another device fails", async () => {
+    const database = new Database(":memory:");
+    const token = "partial-fanout-token";
+    const key = new Uint8Array(32).fill(72);
+    const store = await createPushAccessStore(database, key);
+    let messages = [message("baseline-message")];
+    const messageClient = createMessageClient(token, () => messages);
+    const attempts: string[] = [];
+    let failSecondDevice = true;
+    const sender = {
+      async send(subscription: PushSubscriptionData) {
+        attempts.push(subscription.endpoint);
+        if (
+          failSecondDevice &&
+          subscription.endpoint.endsWith("device-2")
+        ) {
+          failSecondDevice = false;
+          throw new Error("The second device is temporarily unavailable.");
+        }
+      },
+    };
+    const worker = createPushRelayWorker({
+      store,
+      messageClient,
+      pushSender: sender,
+    });
+    const api = createPushRelayApi({
+      store,
+      verifyToken: async () => {},
+      vapidPublicKey: "public-vapid-key",
+      establishBaseline: worker.establishBaseline,
+    });
+    await registerSubscription(api, token, "device-1");
+    await registerSubscription(api, token, "device-2");
+    messages = [message("new-message", "2026-12-21T19:00:00Z"), ...messages];
+
+    await expect(worker.pollOnce()).rejects.toThrow(
+      "The second device is temporarily unavailable.",
+    );
+    expect(attempts).toEqual([
+      "https://push.example.test/device-1",
+      "https://push.example.test/device-2",
+    ]);
+
+    const restartedStore = await createPushAccessStore(database, key);
+    const restartedWorker = createPushRelayWorker({
+      store: restartedStore,
+      messageClient,
+      pushSender: sender,
+    });
+    await restartedWorker.pollOnce();
+
+    expect(attempts).toEqual([
+      "https://push.example.test/device-1",
+      "https://push.example.test/device-2",
+      "https://push.example.test/device-2",
+    ]);
+    expect(await restartedStore.getCursor(token)).toBe(
+      JSON.stringify({
+        id: "new-message",
+        timestamp: "2026-12-21T19:00:00Z",
+      }),
+    );
+    await restartedWorker.pollOnce();
+    expect(attempts).toHaveLength(3);
+    database.close();
+  });
+
   it("treats an empty inbox at enrollment as a baseline, not as historical activity", async () => {
     const database = new Database(":memory:");
     const token = "empty-inbox-token";
