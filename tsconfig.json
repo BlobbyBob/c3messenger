@@ -8,7 +8,7 @@
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["vite/client", "bun-types", "node"]
+    "types": ["bun", "node"]
   },
   "include": ["src/**/*.ts"]
 }

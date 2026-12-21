@@ -4,9 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "dev": "bun --hot ./src/server.ts",
+    "build": "bun build --check --target=bun --production --outdir=dist ./src/server.ts",
+    "start": "cd dist && bun server.js",
+    "typecheck": "bun check",
     "test": "bun test"
   },
   "dependencies": {
@@ -15,9 +16,6 @@
   "devDependencies": {
     "@types/bun": "^1.5.0",
     "@types/jsdom": "^30.0.0",
-    "@types/node": "^22.15.30",
-    "jsdom": "^26.1.0",
-    "typescript": "^5.8.3",
-    "vite": "^6.4.1"
+    "jsdom": "^26.1.0"
   }
 }
