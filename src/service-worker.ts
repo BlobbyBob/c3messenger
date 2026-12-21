@@ -2,11 +2,7 @@ import { createC3Authenticator } from "./c3-auth";
 import { createC3MessageClient } from "./c3-messages";
 import { createC3Transport } from "./c3-transport";
 import { deliverQueuedMessages } from "./message-delivery";
-import {
-  installMessageSyncHandler,
-  registerBackgroundMessageSyncFromWorker,
-  type MessageSyncRegistration,
-} from "./message-sync";
+import { installMessageSyncHandler } from "./message-sync";
 import { createBrowserOutboxStore, type MessageOutbox } from "./outbox-store";
 import { createBrowserTokenStore, type TokenStore } from "./token-store";
 
@@ -15,7 +11,6 @@ export interface OutboxWorkerDependencies {
   tokenStore: Pick<TokenStore, "getToken">;
   authenticator: Pick<ReturnType<typeof createC3Authenticator>, "authenticate">;
   messageClient: ReturnType<typeof createC3MessageClient>;
-  registerSync: () => Promise<void>;
 }
 
 export function installOutboxWorker(
@@ -42,10 +37,11 @@ export function installOutboxWorker(
         (message) =>
           message.senderUsername === authResult.username &&
           message.status === "rate-limited" &&
-          message.nextAttemptAt !== null,
+          message.nextAttemptAt !== null &&
+          message.nextAttemptAt > Date.now(),
       )
     ) {
-      await dependencies.registerSync();
+      throw new Error("A queued Message is waiting for Retry-After.");
     }
   });
 }
@@ -59,13 +55,5 @@ if (typeof window === "undefined") {
     tokenStore: createBrowserTokenStore(),
     authenticator: createC3Authenticator(transport),
     messageClient: createC3MessageClient(transport),
-    registerSync: () =>
-      registerBackgroundMessageSyncFromWorker(
-        (
-          globalThis as typeof globalThis & {
-            registration: MessageSyncRegistration;
-          }
-        ).registration,
-      ),
   });
 }

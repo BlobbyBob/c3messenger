@@ -40,15 +40,6 @@ export async function registerBackgroundMessageSync(
   return true;
 }
 
-export async function registerBackgroundMessageSyncFromWorker(
-  registration: MessageSyncRegistration,
-): Promise<void> {
-  if (!registration.sync) {
-    throw new Error("Background Sync is unavailable in this worker.");
-  }
-  await registration.sync.register(messageSyncTag);
-}
-
 function browserServiceWorkerContainer():
   | MessageServiceWorkerContainer
   | undefined {

@@ -55,7 +55,6 @@ describe("Message service worker", () => {
         }),
       },
       messageClient,
-      registerSync: async () => {},
     });
 
     let completion: Promise<void> | undefined;
@@ -77,7 +76,7 @@ describe("Message service worker", () => {
     ]);
   });
 
-  it("re-registers Background Sync after a rate-limited send", async () => {
+  it("signals Background Sync to retry after a rate-limited send", async () => {
     const outbox = createBrowserOutboxStore({
       databaseName: `40c3-messenger-worker-rate-limit-test-${crypto.randomUUID()}`,
     });
@@ -93,7 +92,6 @@ describe("Message service worker", () => {
       error: null,
     });
     let sendCount = 0;
-    let syncRegistrationCount = 0;
     const messageClient = createC3MessageClient(
       createC3Transport({
         baseUrl: "https://api.c3.test/",
@@ -118,9 +116,6 @@ describe("Message service worker", () => {
         }),
       },
       messageClient,
-      registerSync: async () => {
-        syncRegistrationCount += 1;
-      },
     });
 
     let completion: Promise<void> | undefined;
@@ -134,10 +129,13 @@ describe("Message service worker", () => {
       },
     });
     scope.dispatchEvent(event);
-    await completion;
+    expect(completion).toBeDefined();
+    if (!completion) return;
+    await expect(completion).rejects.toThrow(
+      "A queued Message is waiting for Retry-After.",
+    );
 
     expect(sendCount).toBe(1);
-    expect(syncRegistrationCount).toBe(1);
     await expect(outbox.list()).resolves.toEqual([
       expect.objectContaining({
         status: "rate-limited",
