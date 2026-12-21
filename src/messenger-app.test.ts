@@ -15,6 +15,7 @@ import { createBrowserTokenStore } from "./token-store";
 describe("40C3 Messenger shell", () => {
   afterEach(() => {
     document.body.replaceChildren();
+    window.history.replaceState({}, "", window.location.href);
   });
 
   it("provides a semantic message view and a skip link", async () => {
@@ -46,6 +47,66 @@ describe("40C3 Messenger shell", () => {
     skipLink?.focus();
 
     expect(root?.activeElement).toBe(skipLink);
+  });
+
+  it("returns to the conversation list with browser back navigation", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        return Response.json({
+          data: [
+            createMessage(
+              "8b5a1998-e310-4438-a9da-a270e422e520",
+              "ada",
+              "lin",
+              "2026-12-21T15:00:00Z",
+              "Recent",
+              "Conversation preview",
+            ),
+          ],
+          pagination: { page_size: 25, page: 1, total: 1 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Conversation preview");
+    const root = app.shadowRoot;
+    window.history.replaceState({}, "", window.location.href);
+    root
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with lin"]',
+      )
+      ?.click();
+    await app.updateComplete;
+    expect(root?.querySelector("h2")?.textContent?.trim()).toBe("lin");
+
+    window.history.back();
+    await waitForText(app, "Direct conversations");
+
+    expect(
+      root?.querySelector('ul[aria-label="Recent Direct conversations"]'),
+    ).not.toBeNull();
   });
 
   it("saves a validated token and shows You when no username is available", async () => {
@@ -777,7 +838,7 @@ describe("40C3 Messenger shell", () => {
         'button[aria-label="Back to conversations"]',
       )
       ?.click();
-    await app.updateComplete;
+    await waitForText(app, "Direct conversations");
     root
       ?.querySelectorAll<HTMLButtonElement>(
         'button[aria-label="Open conversation with Unknown participant"]',

@@ -30,6 +30,8 @@ interface DirectConversation {
   messages: CachedMessage[];
 }
 
+const conversationHistoryStateKey = "fortyC3MessengerConversationKey";
+
 export class MessengerApp extends LitElement {
   static properties = {
     authenticator: { attribute: false },
@@ -321,6 +323,25 @@ export class MessengerApp extends LitElement {
     this.activeToken = null;
     this.retryPage = 1;
   }
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener("popstate", this.handlePopState);
+  }
+
+  disconnectedCallback(): void {
+    window.removeEventListener("popstate", this.handlePopState);
+    super.disconnectedCallback();
+  }
+
+  private readonly handlePopState = (event: PopStateEvent): void => {
+    const conversationKey = readConversationHistoryKey(event.state);
+    this.activeConversationKey = conversationKey;
+    this.readStatus = "";
+    if (conversationKey) {
+      void this.markConversationMessagesRead(conversationKey);
+    }
+  };
 
   protected async firstUpdated(): Promise<void> {
     if (this.messageStore) {
@@ -760,6 +781,15 @@ export class MessengerApp extends LitElement {
   };
 
   private readonly handleOpenConversation = async (key: string): Promise<void> => {
+    const currentHistoryState = window.history.state;
+    window.history.pushState(
+      {
+        ...(isRecord(currentHistoryState) ? currentHistoryState : {}),
+        [conversationHistoryStateKey]: key,
+      },
+      "",
+      window.location.href,
+    );
     this.activeConversationKey = key;
     this.readStatus = "";
     await this.markConversationMessagesRead(key);
@@ -823,6 +853,13 @@ export class MessengerApp extends LitElement {
   }
 
   private readonly handleCloseConversation = (): void => {
+    if (
+      readConversationHistoryKey(window.history.state) ===
+      this.activeConversationKey
+    ) {
+      window.history.back();
+      return;
+    }
     this.activeConversationKey = null;
     this.readStatus = "";
   };
@@ -1054,6 +1091,17 @@ export class MessengerApp extends LitElement {
       },
     };
   }
+}
+
+function readConversationHistoryKey(state: unknown): string | null {
+  const key = isRecord(state)
+    ? state[conversationHistoryStateKey]
+    : undefined;
+  return typeof key === "string" ? key : null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function newestFirst(left: CachedMessage, right: CachedMessage): number {
