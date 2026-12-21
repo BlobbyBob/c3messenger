@@ -476,6 +476,77 @@ describe("40C3 Messenger shell", () => {
     ).toHaveLength(2);
   });
 
+  it("groups self-addressed messages under the signed-in participant", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "BlobbyBob" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        return Response.json({
+          data: [
+            createMessage(
+              "self-message-one",
+              "BlobbyBob",
+              "BlobbyBob",
+              "2026-12-21T14:00:00Z",
+              "First self-addressed message",
+              "First self-addressed body",
+            ),
+            createMessage(
+              "self-message-two",
+              "BlobbyBob",
+              "BlobbyBob",
+              "2026-12-21T13:00:00Z",
+              "Second self-addressed message",
+              "Second self-addressed body",
+            ),
+          ],
+          pagination: { page_size: 25, page: 1, total: 2 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "2 Messages loaded.");
+
+    expect(
+      Array.from(
+        app.shadowRoot?.querySelectorAll(
+          'ul[aria-label="Recent Direct conversations"] > li > h3',
+        ) ?? [],
+      ).map((heading) => heading.textContent),
+    ).toEqual(["BlobbyBob"]);
+    expect(
+      app.shadowRoot?.querySelectorAll(
+        'ul[aria-label="Messages with BlobbyBob"] > li',
+      ),
+    ).toHaveLength(2);
+    expect(app.shadowRoot?.textContent).toContain(
+      "First self-addressed body",
+    );
+  });
+
   it("keeps conversations and local nicknames available offline", async () => {
     const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
     const messageDatabaseName = `${databaseName}-messages`;

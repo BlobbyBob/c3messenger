@@ -564,7 +564,6 @@ export class MessengerApp extends LitElement {
           : null;
       }
 
-      if (peerUsername === username) peerUsername = null;
       const conversationKey =
         peerUsername === null
           ? `unknown:${unknownConversationIndex++}`
