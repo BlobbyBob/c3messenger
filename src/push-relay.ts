@@ -32,19 +32,23 @@ export interface PushAccessStore {
     token: string,
     subscription?: PushSubscriptionData,
     previousToken?: string,
+    initialCursor?: string,
   ): Promise<void>;
   revoke(token: string): Promise<void>;
   getCursor(token: string): Promise<string | null>;
   saveCursor(token: string, cursor: string | null): Promise<void>;
   getPollTargets(): Promise<PushPollTarget[]>;
+  getSubscriptions(token: string): Promise<PushSubscriptionData[]>;
 }
 
 export type PushTokenVerifier = (token: string) => Promise<void>;
+export type PushBaselineInitializer = (token: string) => Promise<string>;
 
 export interface PushRelayApiOptions {
   store: PushAccessStore;
   verifyToken: PushTokenVerifier;
   vapidPublicKey: string | null;
+  establishBaseline?: PushBaselineInitializer;
 }
 
 interface SubscriptionRow {
@@ -209,7 +213,7 @@ export async function createPushAccessStore(
       return { enabled: deviceCount > 0, deviceCount };
     },
 
-    async register(token, subscription, previousToken) {
+    async register(token, subscription, previousToken, initialCursor) {
       const tokenHash = await fingerprint(token);
       const encryptedToken = await encryptToken(token, tokenHash);
       const previousHash =
@@ -229,10 +233,10 @@ export async function createPushAccessStore(
         database
           .query(
             `INSERT INTO ${tokenTable} (token_hash, encrypted_token, cursor)
-             VALUES (?, ?, NULL)
+             VALUES (?, ?, ?)
              ON CONFLICT(token_hash) DO UPDATE SET encrypted_token = excluded.encrypted_token`,
           )
-          .run(tokenHash, encryptedToken);
+          .run(tokenHash, encryptedToken, initialCursor ?? null);
 
         if (previousHash && previousHash !== tokenHash) {
           const insertSubscription = database.prepare(
@@ -327,6 +331,19 @@ export async function createPushAccessStore(
       }
       return targets;
     },
+
+    async getSubscriptions(token) {
+      const tokenHash = await fingerprint(token);
+      const rows = database
+        .query(
+          `SELECT endpoint, p256dh, auth FROM ${subscriptionTable} WHERE token_hash = ?`,
+        )
+        .all(tokenHash) as SubscriptionRow[];
+      return rows.map(({ endpoint, p256dh, auth }) => ({
+        endpoint,
+        keys: { p256dh, auth },
+      }));
+    },
   };
 }
 
@@ -334,6 +351,7 @@ export function createPushRelayApi({
   store,
   verifyToken,
   vapidPublicKey,
+  establishBaseline,
 }: PushRelayApiOptions): (request: Request) => Promise<Response> {
   return async (request) => {
     const { pathname } = new URL(request.url);
@@ -365,7 +383,29 @@ export function createPushRelayApi({
 
       const { subscription, previousToken } = await readEnrollmentBody(request);
       await verifyToken(token);
-      await store.register(token, subscription, previousToken);
+      const currentState = await store.getState(token);
+      let initialCursor: string | undefined;
+      if (
+        subscription &&
+        !previousToken &&
+        !currentState.enabled &&
+        establishBaseline
+      ) {
+        try {
+          initialCursor = await establishBaseline(token);
+        } catch {
+          throw new PushRelayApiError(
+            503,
+            "The initial Message baseline could not be established.",
+          );
+        }
+      }
+      await store.register(
+        token,
+        subscription,
+        previousToken,
+        initialCursor,
+      );
       return Response.json(await store.getState(token));
     } catch (error) {
       if (error instanceof PushRelayApiError) {

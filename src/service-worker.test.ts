@@ -5,6 +5,7 @@ import { messageSyncTag } from "./message-sync";
 import { createBrowserOutboxStore } from "./outbox-store";
 import {
   installPwaWorkerActivationHandler,
+  installGenericPushNotificationHandler,
   installOutboxWorker,
   installUpdateMessageHandler,
 } from "./service-worker";
@@ -54,6 +55,40 @@ describe("Message service worker", () => {
     await completion;
 
     expect(skipWaitingCount).toBe(1);
+  });
+
+  it("shows a generic notification only for the relay's new-message marker", async () => {
+    const notifications: Array<{
+      title: string;
+      options: { body: string; tag: string };
+    }> = [];
+    const scope = new window.EventTarget();
+    installGenericPushNotificationHandler(scope, async (title, options) => {
+      notifications.push({ title, options });
+    });
+
+    const unrelated = createPushEvent('{"type":"other"}');
+    scope.dispatchEvent(unrelated.event);
+    expect(unrelated.completion).toBeUndefined();
+
+    const alert = createPushEvent('{"type":"new-messages"}');
+    scope.dispatchEvent(alert.event);
+    await alert.completion;
+
+    expect(notifications).toEqual([
+      {
+        title: "New messages",
+        options: {
+          body: "You have new messages.",
+          tag: "new-messages",
+        },
+      },
+    ]);
+
+    const malformed = createPushEvent("{");
+    scope.dispatchEvent(malformed.event);
+    expect(malformed.completion).toBeUndefined();
+    expect(notifications).toHaveLength(1);
   });
 
   it("sends a queued Message when the browser dispatches its Background Sync event", async () => {
@@ -194,3 +229,20 @@ describe("Message service worker", () => {
     ]);
   });
 });
+
+function createPushEvent(payload: string): {
+  event: Event;
+  completion: Promise<void> | undefined;
+} {
+  let completion: Promise<void> | undefined;
+  const event = new Event("push");
+  Object.defineProperties(event, {
+    data: { value: { text: () => payload } },
+    waitUntil: {
+      value: (promise: Promise<unknown>) => {
+        completion = promise.then(() => {});
+      },
+    },
+  });
+  return { event, get completion() { return completion; } };
+}

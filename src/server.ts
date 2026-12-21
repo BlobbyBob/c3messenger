@@ -2,14 +2,17 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Database } from "bun:sqlite";
+import * as webpush from "web-push";
 import homepage from "../index.html";
 import { createC3Transport } from "./c3-transport";
+import { createC3MessageClient } from "./c3-messages";
 import {
   createC3PushTokenVerifier,
   createPushAccessStore,
   createPushRelayApi,
   parsePushTokenEncryptionKey,
 } from "./push-relay";
+import { createPushRelayWorker } from "./push-relay-worker";
 
 const serviceWorkerResponse = await createServiceWorkerResponse();
 const pushRelayApi = await createPushRelayApiFromEnvironment();
@@ -118,10 +121,43 @@ async function createPushRelayApiFromEnvironment(): Promise<
   const transport = createC3Transport({
     baseUrl: "https://api.events.ccc.de/",
   });
+  const vapidPublicKey = Bun.env.PUSH_VAPID_PUBLIC_KEY ?? null;
+  const vapidPrivateKey = Bun.env.PUSH_VAPID_PRIVATE_KEY;
+  const vapidSubject = Bun.env.PUSH_VAPID_SUBJECT;
+  const vapidConfigured = Boolean(
+    vapidPublicKey || vapidPrivateKey || vapidSubject,
+  );
+  if (
+    vapidConfigured &&
+    (!vapidPublicKey || !vapidPrivateKey || !vapidSubject)
+  ) {
+    throw new Error(
+      "PUSH_VAPID_PUBLIC_KEY, PUSH_VAPID_PRIVATE_KEY, and PUSH_VAPID_SUBJECT must be configured together.",
+    );
+  }
+
+  const messageClient = createC3MessageClient(transport);
+  if (vapidPublicKey && vapidPrivateKey && vapidSubject) {
+    webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+  }
+  const pushWorker =
+    vapidPublicKey && vapidPrivateKey && vapidSubject
+      ? createPushRelayWorker({
+          store,
+          messageClient,
+          pushSender: {
+            async send(subscription, payload) {
+              await webpush.sendNotification(subscription, payload);
+            },
+          },
+        })
+      : undefined;
+  pushWorker?.start();
   return createPushRelayApi({
     store,
     verifyToken: createC3PushTokenVerifier(transport),
-    vapidPublicKey: Bun.env.PUSH_VAPID_PUBLIC_KEY ?? null,
+    vapidPublicKey,
+    establishBaseline: pushWorker?.establishBaseline,
   });
 }
 

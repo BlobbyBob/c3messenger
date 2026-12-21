@@ -6,6 +6,12 @@ import { installMessageSyncHandler } from "./message-sync";
 import { createBrowserOutboxStore, type MessageOutbox } from "./outbox-store";
 import { createBrowserTokenStore, type TokenStore } from "./token-store";
 import { isRecord } from "./guards";
+import {
+  newMessagesNotificationBody,
+  newMessagesNotificationTag,
+  newMessagesNotificationTitle,
+  newMessagesPushPayload,
+} from "./push-notification";
 
 export interface OutboxWorkerDependencies {
   outbox: MessageOutbox;
@@ -23,6 +29,16 @@ interface WorkerLifecycleEvent extends Event {
   waitUntil(promise: Promise<unknown>): void;
 }
 
+interface PushNotificationEvent extends Event {
+  data: { text(): string } | null;
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+export interface GenericNotificationOptions {
+  body: string;
+  tag: string;
+}
+
 export function installPwaWorkerActivationHandler(
   scope: Pick<EventTarget, "addEventListener">,
   claimClients: () => Promise<unknown>,
@@ -30,6 +46,30 @@ export function installPwaWorkerActivationHandler(
   scope.addEventListener("activate", (event) => {
     if (!isWorkerLifecycleEvent(event)) return;
     event.waitUntil(claimClients());
+  });
+}
+
+export function installGenericPushNotificationHandler(
+  scope: Pick<EventTarget, "addEventListener">,
+  showNotification: (
+    title: string,
+    options: GenericNotificationOptions,
+  ) => Promise<unknown>,
+): void {
+  scope.addEventListener("push", (event) => {
+    if (
+      !isPushNotificationEvent(event) ||
+      event.data?.text() !== newMessagesPushPayload
+    ) {
+      return;
+    }
+
+    event.waitUntil(
+      showNotification(newMessagesNotificationTitle, {
+        body: newMessagesNotificationBody,
+        tag: newMessagesNotificationTag,
+      }),
+    );
   });
 }
 
@@ -80,12 +120,21 @@ if (typeof window === "undefined") {
   const workerScope = globalThis as typeof globalThis & {
     skipWaiting?: () => Promise<void>;
     clients?: { claim: () => Promise<unknown> };
+    registration?: {
+      showNotification: (
+        title: string,
+        options: GenericNotificationOptions,
+      ) => Promise<unknown>;
+    };
   };
   const skipWaiting = workerScope.skipWaiting;
   const claimClients = workerScope.clients?.claim.bind(workerScope.clients);
-  if (typeof skipWaiting !== "function" || !claimClients) {
+  const showNotification =
+    workerScope.registration?.showNotification.bind(workerScope.registration);
+  if (typeof skipWaiting !== "function" || !claimClients || !showNotification) {
     throw new Error("The service worker update API is unavailable.");
   }
+  installGenericPushNotificationHandler(globalThis, showNotification);
   installUpdateMessageHandler(globalThis, () => skipWaiting.call(workerScope));
   installPwaWorkerActivationHandler(globalThis, claimClients);
 
@@ -112,4 +161,14 @@ function isUpdateMessageEvent(event: Event): event is UpdateMessageEvent {
 
 function isWorkerLifecycleEvent(event: Event): event is WorkerLifecycleEvent {
   return "waitUntil" in event && typeof event.waitUntil === "function";
+}
+
+function isPushNotificationEvent(event: Event): event is PushNotificationEvent {
+  return (
+    "data" in event &&
+    "waitUntil" in event &&
+    typeof event.waitUntil === "function" &&
+    (event.data === null ||
+      (isRecord(event.data) && typeof event.data.text === "function"))
+  );
 }
