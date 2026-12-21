@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { createC3Authenticator } from "./c3-auth";
 import { createc3Transport } from "./c3-transport";
 import "./messenger-app";
+import { requestUrlFromInput } from "./test-helpers";
 import { createBrowserTokenStore } from "./token-store";
 
 describe("40C3 Messenger shell", () => {
@@ -48,13 +49,7 @@ describe("40C3 Messenger shell", () => {
       createc3Transport({
         baseUrl: "https://api.c3.test/",
         fetchImpl: async (input, init) => {
-          const url = new URL(
-            typeof input === "string"
-              ? input
-              : input instanceof URL
-                ? input.href
-                : input.url,
-          );
+          const url = requestUrlFromInput(input);
           if (url.pathname.endsWith("/auth/me/")) {
             return Response.json({ data: { user: {} } });
           }
@@ -101,13 +96,7 @@ describe("40C3 Messenger shell", () => {
       createc3Transport({
         baseUrl: "https://api.c3.test/",
         fetchImpl: async (input, init) => {
-          const url = new URL(
-            typeof input === "string"
-              ? input
-              : input instanceof URL
-                ? input.href
-                : input.url,
-          );
+          const url = requestUrlFromInput(input);
           if (url.pathname.endsWith("/auth/me/")) {
             return Response.json({ data: { user: { username: "ada" } } });
           }
@@ -155,13 +144,7 @@ describe("40C3 Messenger shell", () => {
       createc3Transport({
         baseUrl: "https://api.c3.test/",
         fetchImpl: async (input, init) => {
-          const url = new URL(
-            typeof input === "string"
-              ? input
-              : input instanceof URL
-                ? input.href
-                : input.url,
-          );
+          const url = requestUrlFromInput(input);
           if (url.pathname.endsWith("/auth/me/")) {
             return Response.json({ data: { user: { username: "ada" } } });
           }

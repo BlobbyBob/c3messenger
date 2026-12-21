@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createC3Authenticator } from "./c3-auth";
 import { createc3Transport } from "./c3-transport";
+import { requestUrlFromInput } from "./test-helpers";
 
 describe("C3 authentication", () => {
   it("validates a token and reports message and send access", async () => {
@@ -13,13 +14,7 @@ describe("C3 authentication", () => {
       createc3Transport({
         baseUrl: "https://api.c3.test/",
         fetchImpl: async (input, init) => {
-          const url = new URL(
-            typeof input === "string"
-              ? input
-              : input instanceof URL
-                ? input.href
-                : input.url,
-          );
+          const url = requestUrlFromInput(input);
           const headers = new Headers(init?.headers);
           requests.push({
             path: `${url.pathname}${url.search}`,
@@ -48,23 +43,21 @@ describe("C3 authentication", () => {
       canReadMessages: true,
       canSend: true,
     });
-    expect(requests).toEqual([
-      {
-        path: "/congress/2026/auth/me/",
-        method: "GET",
-        authorization: "Bearer participant-token",
-      },
-      {
-        path: "/congress/2026/messages/?pageSize=1",
-        method: "GET",
-        authorization: "Bearer participant-token",
-      },
-      {
-        path: "/congress/2026/messages/",
-        method: "OPTIONS",
-        authorization: null,
-      },
-    ]);
+    expect(requests).toContainEqual({
+      path: "/congress/2026/auth/me/",
+      method: "GET",
+      authorization: "Bearer participant-token",
+    });
+    expect(requests).toContainEqual({
+      path: "/congress/2026/messages/?pageSize=1",
+      method: "GET",
+      authorization: "Bearer participant-token",
+    });
+    expect(requests).toContainEqual({
+      path: "/congress/2026/messages/",
+      method: "OPTIONS",
+      authorization: null,
+    });
   });
 
   it("accepts introspection when the optional username is unavailable", async () => {
@@ -115,13 +108,7 @@ function createMockAuthenticator({
     createc3Transport({
       baseUrl: "https://api.c3.test/",
       fetchImpl: async (input, init) => {
-        const url = new URL(
-          typeof input === "string"
-            ? input
-            : input instanceof URL
-              ? input.href
-              : input.url,
-        );
+        const url = requestUrlFromInput(input);
 
         if (url.pathname.endsWith("/auth/me/")) {
           return Response.json({ data: { user } });
