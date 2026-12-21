@@ -212,6 +212,14 @@ describe("40C3 Messenger shell", () => {
       createMessage(
         "message-26",
         "ada",
+        "lin",
+        "2026-12-19T13:00:00Z",
+        "Older from Lin",
+        "Older page Lin preview",
+      ),
+      createMessage(
+        "message-27",
+        "ada",
         "zara",
         "2026-12-19T12:00:00Z",
         "From Zara",
@@ -245,7 +253,7 @@ describe("40C3 Messenger shell", () => {
         const page = Number(url.searchParams.get("page") ?? 1);
         return Response.json({
           data: page === 1 ? pageOne : pageTwo,
-          pagination: { page_size: 25, page, total: 26 },
+          pagination: { page_size: 25, page, total: 27 },
         });
       },
     });
@@ -261,12 +269,18 @@ describe("40C3 Messenger shell", () => {
     await waitForText(app, "Latest Lin preview");
 
     const root = app.shadowRoot;
-    expect(root?.querySelectorAll(".conversation")).toHaveLength(2);
+    const conversationList =
+      'ul[aria-label="Recent Direct conversations"]';
     expect(
-      Array.from(root?.querySelectorAll(".conversation h3") ?? []).map(
-        (heading) => heading.textContent,
-      ),
+      root?.querySelectorAll(`${conversationList} > li`),
+    ).toHaveLength(2);
+    expect(
+      Array.from(root?.querySelectorAll(`${conversationList} > li > h3`) ?? [])
+        .map((heading) => heading.textContent),
     ).toEqual(["lin", "mo"]);
+    expect(
+      root?.querySelectorAll('ul[aria-label="Messages with lin"] > li'),
+    ).toHaveLength(24);
 
     await waitForEnabledButton(app, 'button[aria-label="Load older messages"]');
     const loadOlder = root?.querySelector<HTMLButtonElement>(
@@ -275,6 +289,10 @@ describe("40C3 Messenger shell", () => {
     expect(loadOlder).not.toBeNull();
     loadOlder?.click();
     await waitForText(app, "Zara preview");
+    expect(root?.textContent).toContain("Older page Lin preview");
+    expect(
+      root?.querySelectorAll('ul[aria-label="Messages with lin"] > li'),
+    ).toHaveLength(25);
 
     const messagePages = requests
       .filter(
@@ -301,7 +319,91 @@ describe("40C3 Messenger shell", () => {
             authorization === "Bearer participant-token",
         ),
     ).toBe(true);
-    expect(root?.querySelectorAll(".conversation")).toHaveLength(3);
+    expect(
+      root?.querySelectorAll(`${conversationList} > li`),
+    ).toHaveLength(3);
+  });
+
+  it("uses sent and received API filters when the profile username is unavailable", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const sentMessage = createMessage(
+      "sent-message",
+      "ada",
+      "lin",
+      "2026-12-21T14:00:00Z",
+      "Sent to Lin",
+      "Sent preview",
+    );
+    const receivedMessage = createMessage(
+      "received-message",
+      "mo",
+      "ada",
+      "2026-12-21T13:00:00Z",
+      "Received from Mo",
+      "Received preview",
+    );
+    const requests: URL[] = [];
+    const transport = createc3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        requests.push(url);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: {} } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        if (url.searchParams.get("sent") === "true") {
+          return Response.json({
+            data: [sentMessage],
+            pagination: { page_size: 25, page: 1, total: 1 },
+          });
+        }
+        if (url.searchParams.get("received") === "true") {
+          return Response.json({
+            data: [receivedMessage],
+            pagination: { page_size: 25, page: 1, total: 1 },
+          });
+        }
+        return Response.json({
+          data: [sentMessage, receivedMessage],
+          pagination: { page_size: 25, page: 1, total: 2 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Sent preview");
+    await waitForText(app, "Received preview");
+
+    const conversationHeadings = Array.from(
+      app.shadowRoot?.querySelectorAll(
+        'ul[aria-label="Recent Direct conversations"] > li > h3',
+      ) ?? [],
+    ).map((heading) => heading.textContent);
+    expect(conversationHeadings).toEqual(["lin", "mo"]);
+    expect(
+      requests.some((url) => url.searchParams.get("sent") === "true"),
+    ).toBe(true);
+    expect(
+      requests.some((url) => url.searchParams.get("received") === "true"),
+    ).toBe(true);
   });
 
   it("keeps conversations and local nicknames available offline", async () => {
@@ -383,7 +485,9 @@ describe("40C3 Messenger shell", () => {
       "Could not refresh Messages. Showing saved Messages.",
     );
     expect(
-      offlineApp.shadowRoot?.querySelector(".conversation h3")?.textContent,
+      offlineApp.shadowRoot?.querySelector(
+        'ul[aria-label="Recent Direct conversations"] > li > h3',
+      )?.textContent,
     ).toBe("Lin contact");
   });
 
@@ -517,7 +621,11 @@ describe("40C3 Messenger shell", () => {
     await waitForText(app, "No recent Messages.");
     await waitForMessageLoadingToFinish(app);
 
-    expect(app.shadowRoot?.querySelector(".conversation-list")).toBeNull();
+    expect(
+      app.shadowRoot?.querySelector(
+        'ul[aria-label="Recent Direct conversations"]',
+      ),
+    ).toBeNull();
     const refresh = app.shadowRoot?.querySelector<HTMLButtonElement>(
       'button[aria-label="Refresh messages"]',
     );

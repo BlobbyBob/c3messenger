@@ -1,3 +1,5 @@
+import { openObjectStoreDatabase } from "./indexed-db";
+
 const databaseVersion = 1;
 const objectStoreName = "credentials";
 const tokenKey = "api-token";
@@ -20,7 +22,12 @@ export function createBrowserTokenStore({
     throw new Error("IndexedDB is unavailable in this browser context.");
   }
 
-  const database = openDatabase(indexedDB, databaseName);
+  const database = openObjectStoreDatabase(
+    indexedDB,
+    databaseName,
+    databaseVersion,
+    objectStoreName,
+  );
 
   return {
     async getToken() {
@@ -69,24 +76,4 @@ export function createBrowserTokenStore({
       });
     },
   };
-}
-
-function openDatabase(factory: IDBFactory, name: string): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = factory.open(name, databaseVersion);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(objectStoreName)) {
-        db.createObjectStore(objectStoreName);
-      }
-    };
-    request.onsuccess = () => {
-      const db = request.result;
-      db.onversionchange = () => db.close();
-      resolve(db);
-    };
-    request.onerror = () => {
-      reject(request.error ?? new Error("Could not open token storage."));
-    };
-  });
 }

@@ -1,16 +1,25 @@
-import type { C3Message } from "./c3-messages";
+import {
+  isC3Message,
+  type C3Message,
+  type C3MessageDirection,
+} from "./c3-messages";
+import { openObjectStoreDatabase } from "./indexed-db";
 
 const databaseVersion = 1;
 const objectStoreName = "message-cache";
 const cacheKey = "recent-messages";
 
 export interface MessageCache {
-  messages: C3Message[];
+  messages: CachedMessage[];
   username: string | null;
   nicknames: Record<string, string>;
   page: number;
   pageSize: number;
   total: number;
+}
+
+export interface CachedMessage extends C3Message {
+  direction?: C3MessageDirection;
 }
 
 export interface MessageStore {
@@ -44,7 +53,12 @@ export function createBrowserMessageStore({
     throw new Error("IndexedDB is unavailable in this browser context.");
   }
 
-  const database = openDatabase(indexedDB, databaseName);
+  const database = openObjectStoreDatabase(
+    indexedDB,
+    databaseName,
+    databaseVersion,
+    objectStoreName,
+  );
 
   return {
     async load() {
@@ -101,7 +115,7 @@ function parseMessageCache(value: unknown): MessageCache {
   if (
     !isRecord(value) ||
     !Array.isArray(value.messages) ||
-    !value.messages.every(isC3Message) ||
+    !value.messages.every(isCachedMessage) ||
     (value.username !== null && typeof value.username !== "string") ||
     !isNicknameMap(value.nicknames) ||
     !isNonNegativeInteger(value.page) ||
@@ -128,22 +142,14 @@ function isNicknameMap(value: unknown): value is Record<string, string> {
   );
 }
 
-function isC3Message(value: unknown): value is C3Message {
+function isCachedMessage(value: unknown): value is CachedMessage {
   return (
-    isRecord(value) &&
-    (value.id === null || typeof value.id === "string") &&
-    typeof value.timestamp === "string" &&
-    typeof value.subject === "string" &&
-    typeof value.body === "string" &&
-    (value.sender === null || isMessageUser(value.sender)) &&
-    isMessageUser(value.recipient)
+    isC3Message(value) &&
+    (!("direction" in value) ||
+      value.direction === undefined ||
+      value.direction === "sent" ||
+      value.direction === "received")
   );
-}
-
-function isMessageUser(
-  value: unknown,
-): value is { username: string } {
-  return isRecord(value) && typeof value.username === "string";
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
@@ -156,24 +162,4 @@ function isPositiveInteger(value: unknown): value is number {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function openDatabase(factory: IDBFactory, name: string): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = factory.open(name, databaseVersion);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(objectStoreName)) {
-        db.createObjectStore(objectStoreName);
-      }
-    };
-    request.onsuccess = () => {
-      const db = request.result;
-      db.onversionchange = () => db.close();
-      resolve(db);
-    };
-    request.onerror = () => {
-      reject(request.error ?? new Error("Could not open message storage."));
-    };
-  });
 }

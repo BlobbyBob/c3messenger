@@ -4,13 +4,23 @@ import {
   type C3AuthResult,
   type C3Authenticator,
 } from "./c3-auth";
-import type { C3Message, C3MessageClient } from "./c3-messages";
+import type { C3MessageClient } from "./c3-messages";
 import {
   createEmptyMessageCache,
+  type CachedMessage,
   type MessageCache,
   type MessageStore,
 } from "./message-store";
 import type { TokenStore } from "./token-store";
+
+interface MessageLoadResult {
+  data: CachedMessage[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+  };
+}
 
 export class MessengerApp extends LitElement {
   static properties = {
@@ -169,9 +179,22 @@ export class MessengerApp extends LitElement {
       margin: 0;
     }
 
-    .conversation p {
-      margin-block: 0.6rem 0;
+    .conversation-messages {
+      display: grid;
+      gap: 0.75rem;
+      margin: 0.75rem 0 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .conversation-messages li {
+      padding-block-start: 0.65rem;
+      border-block-start: 1px solid #d9e0e6;
       overflow-wrap: anywhere;
+    }
+
+    .conversation-messages p {
+      margin-block: 0.4rem 0;
     }
 
     .nickname-field {
@@ -289,16 +312,30 @@ export class MessengerApp extends LitElement {
             </p>
             ${conversations.length > 0
               ? html`
-                  <ul class="conversation-list">
+                  <ul
+                    class="conversation-list"
+                    aria-label="Recent Direct conversations"
+                  >
                     ${conversations.map(
-                      ({ username, nickname, message }) => html`
+                      ({ username, nickname, messages }) => html`
                         <li class="conversation">
                           <h3>${nickname || username}</h3>
-                          <p><strong>${message.subject}</strong></p>
-                          <p>${message.body}</p>
-                          <time datetime=${message.timestamp}
-                            >${message.timestamp}</time
+                          <ul
+                            class="conversation-messages"
+                            aria-label="Messages with ${username}"
                           >
+                            ${messages.map(
+                              (message) => html`
+                                <li>
+                                  <p><strong>${message.subject}</strong></p>
+                                  <p>${message.body}</p>
+                                  <time datetime=${message.timestamp}
+                                    >${message.timestamp}</time
+                                  >
+                                </li>
+                              `,
+                            )}
+                          </ul>
                           <label class="nickname-field">
                             Nickname for ${username} (optional)
                             <input
@@ -491,34 +528,41 @@ export class MessengerApp extends LitElement {
   private getConversations(): Array<{
     username: string;
     nickname: string;
-    message: C3Message;
+    messages: CachedMessage[];
   }> {
     const username =
       this.authResult?.username ?? this.messageCache.username;
-    const messages = [...this.messageCache.messages].sort((a, b) =>
-      b.timestamp.localeCompare(a.timestamp),
-    );
+    const messages = [...this.messageCache.messages].sort(newestFirst);
     const conversations = new Map<
       string,
-      { username: string; nickname: string; message: C3Message }
+      { username: string; nickname: string; messages: CachedMessage[] }
     >();
 
     for (const message of messages) {
       let peerUsername: string | null;
-      if (username && message.sender?.username === username) {
+      if (message.direction === "sent") {
+        peerUsername = message.recipient.username;
+      } else if (message.direction === "received") {
+        peerUsername = message.sender?.username ?? null;
+      } else if (username && message.sender?.username === username) {
         peerUsername = message.recipient.username;
       } else if (username && message.recipient.username === username) {
         peerUsername = message.sender?.username ?? null;
       } else {
-        peerUsername = message.sender?.username ?? message.recipient.username;
+        peerUsername = username
+          ? message.sender?.username ?? message.recipient.username
+          : null;
       }
 
       if (!peerUsername || peerUsername === username) continue;
-      if (!conversations.has(peerUsername)) {
+      const conversation = conversations.get(peerUsername);
+      if (conversation) {
+        conversation.messages.push(message);
+      } else {
         conversations.set(peerUsername, {
           username: peerUsername,
           nickname: this.messageCache.nicknames[peerUsername] ?? "",
-          message,
+          messages: [message],
         });
       }
     }
@@ -569,19 +613,18 @@ export class MessengerApp extends LitElement {
       page === 1 ? "Loading recent Messages…" : "Loading older Messages…";
 
     try {
-      const result = await this.messageClient.listMessages(
-        this.activeToken,
-        page,
-      );
+      const username =
+        this.authResult?.username ?? this.messageCache.username;
+      const result = username
+        ? await this.messageClient.listMessages(this.activeToken, page)
+        : await this.listMessagesWithoutUsername(page);
       const messages =
         page === 1
           ? result.data
           : [...this.messageCache.messages, ...result.data];
       this.messageCache = {
         ...this.messageCache,
-        messages: messages.sort((a, b) =>
-          b.timestamp.localeCompare(a.timestamp),
-        ),
+        messages: messages.sort(newestFirst),
         username:
           this.authResult?.username ?? this.messageCache.username,
         page: result.pagination.page,
@@ -613,6 +656,45 @@ export class MessengerApp extends LitElement {
       this.isLoadingMessages = false;
     }
   }
+
+  private async listMessagesWithoutUsername(
+    page: number,
+  ): Promise<MessageLoadResult> {
+    if (!this.activeToken || !this.messageClient) {
+      throw new Error("Message loading is not configured.");
+    }
+
+    const [sent, received] = await Promise.all([
+      this.messageClient.listMessages(this.activeToken, page, {
+        direction: "sent",
+      }),
+      this.messageClient.listMessages(this.activeToken, page, {
+        direction: "received",
+      }),
+    ]);
+
+    return {
+      data: [
+        ...sent.data.map((message) => ({ ...message, direction: "sent" as const })),
+        ...received.data.map((message) => ({
+          ...message,
+          direction: "received" as const,
+        })),
+      ],
+      pagination: {
+        page,
+        pageSize: Math.max(
+          sent.pagination.pageSize,
+          received.pagination.pageSize,
+        ),
+        total: Math.max(sent.pagination.total, received.pagination.total),
+      },
+    };
+  }
+}
+
+function newestFirst(left: CachedMessage, right: CachedMessage): number {
+  return Date.parse(right.timestamp) - Date.parse(left.timestamp);
 }
 
 function errorMessage(error: unknown): string {
