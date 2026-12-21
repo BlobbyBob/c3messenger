@@ -1069,7 +1069,6 @@ export class MessengerApp extends LitElement {
         await this.outboxStore.remove(queued.id);
       } else if (queued.status === "failed") {
         this.sendStatus = queued.error ?? "The Message could not be sent.";
-        await this.outboxStore.remove(queued.id);
       }
     }
 
@@ -1364,7 +1363,6 @@ export class MessengerApp extends LitElement {
       .filter(
         (message) =>
           message.senderUsername === username &&
-          message.status !== "failed" &&
           message.status !== "accepted",
       );
   }

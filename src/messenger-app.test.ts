@@ -1866,6 +1866,109 @@ describe("40C3 Messenger shell", () => {
     ).toBe("lin");
   });
 
+  it("keeps a rejected offline Message visible after a page reload", async () => {
+    const databaseName = `40c3-messenger-rejected-offline-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    let online = true;
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        if (!online) throw new TypeError("Network unavailable.");
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.pathname.endsWith("/messages/") && init?.method === "POST") {
+          return new Response(null, { status: 422 });
+        }
+        return emptyMessageListResponse();
+      },
+    });
+    const createApp = () => {
+      const app = document.createElement("messenger-app");
+      app.authenticator = createC3Authenticator(transport);
+      app.messageClient = createC3MessageClient(transport);
+      app.outboxStore = createBrowserOutboxStore({
+        databaseName: `${databaseName}-outbox`,
+      });
+      app.tokenStore = createBrowserTokenStore({ databaseName });
+      return app;
+    };
+
+    const onlinePage = createApp();
+    document.body.append(onlinePage);
+    await waitForText(onlinePage, "Sending: Available");
+    await waitForMessageLoadingToFinish(onlinePage);
+    onlinePage.remove();
+
+    online = false;
+    setNavigatorOnline(false);
+    const offlinePage = createApp();
+    document.body.append(offlinePage);
+    await waitForText(offlinePage, "Compose a Message");
+    const recipient = offlinePage.shadowRoot?.querySelector<HTMLInputElement>(
+      'input[name="recipient_username"]',
+    );
+    const body = offlinePage.shadowRoot?.querySelector<HTMLTextAreaElement>(
+      'textarea[name="body"]',
+    );
+    const form = offlinePage.shadowRoot?.querySelector<HTMLFormElement>(
+      "form.message-form",
+    );
+    expect(recipient).not.toBeNull();
+    expect(body).not.toBeNull();
+    expect(form).not.toBeNull();
+    if (!recipient || !body || !form) return;
+
+    recipient.value = "lin";
+    body.value = "A Message rejected after reload";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await waitForText(offlinePage, "Queued");
+    offlinePage.remove();
+
+    const reloadedPage = createApp();
+    document.body.append(reloadedPage);
+    await waitForText(reloadedPage, "A Message rejected after reload");
+    await waitForText(reloadedPage, "Queued");
+
+    online = true;
+    setNavigatorOnline(true);
+    window.dispatchEvent(new Event("online"));
+    await waitForText(reloadedPage, "Not sent.");
+    await waitForText(
+      reloadedPage,
+      "This recipient does not accept Messages from you, or this Message was blocked.",
+    );
+
+    expect(
+      reloadedPage.shadowRoot?.querySelector(
+        'ul[aria-label="Outgoing Messages"]',
+      )?.textContent,
+    ).toContain("A Message rejected after reload");
+    expect(
+      reloadedPage.shadowRoot?.querySelector(
+        'ul[aria-label="Recent Direct conversations"]',
+      ),
+    ).toBeNull();
+    await expect(
+      createBrowserOutboxStore({
+        databaseName: `${databaseName}-outbox`,
+      }).list(),
+    ).resolves.toEqual([
+      expect.objectContaining({
+        body: "A Message rejected after reload",
+        status: "failed",
+      }),
+    ]);
+  });
+
   it("shows uncertain delivery after a network failure and does not retry it after reload", async () => {
     const databaseName = `40c3-messenger-uncertain-test-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({ databaseName });

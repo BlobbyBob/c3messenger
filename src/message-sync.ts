@@ -1,11 +1,11 @@
 export const messageSyncTag = "send-queued-messages";
 const serviceWorkerScript = "/service-worker.js";
 
-interface MessageSyncManager {
+export interface MessageSyncManager {
   register(tag: string): Promise<void>;
 }
 
-interface MessageSyncRegistration {
+export interface MessageSyncRegistration {
   sync?: MessageSyncManager;
 }
 
@@ -38,6 +38,15 @@ export async function registerBackgroundMessageSync(
 
   await registration.sync.register(messageSyncTag);
   return true;
+}
+
+export async function registerBackgroundMessageSyncFromWorker(
+  registration: MessageSyncRegistration,
+): Promise<void> {
+  if (!registration.sync) {
+    throw new Error("Background Sync is unavailable in this worker.");
+  }
+  await registration.sync.register(messageSyncTag);
 }
 
 function browserServiceWorkerContainer():

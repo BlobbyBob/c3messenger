@@ -55,6 +55,7 @@ describe("Message service worker", () => {
         }),
       },
       messageClient,
+      registerSync: async () => {},
     });
 
     let completion: Promise<void> | undefined;
@@ -73,6 +74,75 @@ describe("Message service worker", () => {
     expect(sendCount).toBe(1);
     await expect(outbox.list()).resolves.toEqual([
       expect.objectContaining({ status: "accepted" }),
+    ]);
+  });
+
+  it("re-registers Background Sync after a rate-limited send", async () => {
+    const outbox = createBrowserOutboxStore({
+      databaseName: `40c3-messenger-worker-rate-limit-test-${crypto.randomUUID()}`,
+    });
+    await outbox.enqueue({
+      id: "rate-limited-message",
+      senderUsername: "ada",
+      recipientUsername: "lin",
+      body: "Wait before retrying",
+      createdAt: "2026-12-21T15:00:00.000Z",
+      status: "queued",
+      nextAttemptAt: null,
+      attemptId: null,
+      error: null,
+    });
+    let sendCount = 0;
+    let syncRegistrationCount = 0;
+    const messageClient = createC3MessageClient(
+      createC3Transport({
+        baseUrl: "https://api.c3.test/",
+        fetchImpl: async () => {
+          sendCount += 1;
+          return new Response(null, {
+            status: 429,
+            headers: { "Retry-After": "30" },
+          });
+        },
+      }),
+    );
+    const scope = new window.EventTarget();
+    installOutboxWorker(scope, {
+      outbox,
+      tokenStore: { getToken: async () => "participant-token" },
+      authenticator: {
+        authenticate: async () => ({
+          username: "ada",
+          canReadMessages: true,
+          canSend: true,
+        }),
+      },
+      messageClient,
+      registerSync: async () => {
+        syncRegistrationCount += 1;
+      },
+    });
+
+    let completion: Promise<void> | undefined;
+    const event = new Event("sync");
+    Object.defineProperties(event, {
+      tag: { value: messageSyncTag },
+      waitUntil: {
+        value: (promise: Promise<unknown>) => {
+          completion = promise.then(() => {});
+        },
+      },
+    });
+    scope.dispatchEvent(event);
+    await completion;
+
+    expect(sendCount).toBe(1);
+    expect(syncRegistrationCount).toBe(1);
+    await expect(outbox.list()).resolves.toEqual([
+      expect.objectContaining({
+        status: "rate-limited",
+        nextAttemptAt: expect.any(Number),
+      }),
     ]);
   });
 });
