@@ -142,6 +142,12 @@ describe("40C3 Messenger shell", () => {
       "Message access is unavailable.",
     );
     expect(root?.querySelector('a[href="#account-heading"]')).not.toBeNull();
+    expect(
+      root?.querySelector<HTMLButtonElement>(".message-form button")?.disabled,
+    ).toBe(true);
+    expect(
+      root?.querySelector(".message-form [role='status']")?.textContent,
+    ).toContain("Sending is currently unavailable.");
   });
 
   it("revalidates a saved token when the app loads", async () => {
@@ -774,6 +780,216 @@ describe("40C3 Messenger shell", () => {
     refresh?.click();
     await waitForText(app, "New message preview");
     expect(messageListRequestCount).toBe(2);
+  });
+
+  it("sends a plain-text message and creates the Contact after success", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    let sentPayload: unknown;
+    const sentAuthorizations: string[] = [];
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.pathname.endsWith("/messages/") && init?.method === "POST") {
+          sentPayload = JSON.parse(String(init.body));
+          sentAuthorizations.push(
+            new Headers(init.headers).get("Authorization") ?? "",
+          );
+          return Response.json(
+            {
+              data: {
+                id: "sent-message",
+                timestamp: "2026-12-21T15:00:00Z",
+                subject: "Hello Lin",
+                body: "Hello Lin",
+                sender: { username: "ada" },
+                recipient: { username: "lin" },
+              },
+            },
+            { status: 201 },
+          );
+        }
+        return url.searchParams.get("pageSize") === "1"
+          ? emptyMessageListResponse()
+          : emptyMessageListResponse(25);
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = messageStore;
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Sending: Available");
+    await waitForMessageLoadingToFinish(app);
+    expect(
+      app.shadowRoot?.querySelector(
+        'ul[aria-label="Recent Direct conversations"]',
+      ),
+    ).toBeNull();
+
+    const root = app.shadowRoot;
+    const recipient = root?.querySelector<HTMLInputElement>(
+      'input[name="recipient_username"]',
+    );
+    const body = root?.querySelector<HTMLTextAreaElement>(
+      'textarea[name="body"]',
+    );
+    const form = root?.querySelector<HTMLFormElement>("form.message-form");
+    expect(recipient).not.toBeNull();
+    expect(body).not.toBeNull();
+    expect(form).not.toBeNull();
+    expect(root?.querySelector('[name="subject"]')).toBeNull();
+    if (!recipient || !body || !form) return;
+
+    recipient.value = "lin";
+    body.value = "Hello Lin";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await waitForText(app, "Message sent to lin.");
+
+    expect(sentPayload).toEqual({
+      recipient_username: "lin",
+      subject: "Hello Lin",
+      body: "Hello Lin",
+    });
+    expect(sentAuthorizations).toEqual(["Bearer participant-token"]);
+    expect(
+      root?.querySelector(
+        'ul[aria-label="Recent Direct conversations"] > li > h3',
+      )?.textContent,
+    ).toBe("lin");
+    expect(root?.textContent).toContain("Hello Lin");
+    expect(
+      root?.querySelector<HTMLOptionElement>("#contact-suggestions option")
+        ?.value,
+    ).toBe("lin");
+
+    app.remove();
+    const reloadedApp = document.createElement("messenger-app");
+    reloadedApp.messageStore = messageStore;
+    document.body.append(reloadedApp);
+    await waitForText(reloadedApp, "Hello Lin");
+    expect(
+      reloadedApp.shadowRoot?.querySelector(
+        'ul[aria-label="Recent Direct conversations"] > li > h3',
+      )?.textContent,
+    ).toBe("lin");
+  });
+
+  it("shows each documented send failure without creating a Contact", async () => {
+    const failures: Array<{
+      status: number;
+      message: string;
+      retryAfter?: string;
+    }> = [
+      {
+        status: 403,
+        message: "A valid congress ticket is required to send Messages.",
+      },
+      {
+        status: 404,
+        message: "The recipient username was not found.",
+      },
+      {
+        status: 422,
+        message:
+          "This recipient does not accept Messages from you, or this Message was blocked.",
+      },
+      {
+        status: 429,
+        message: "Too many Messages sent. Retry after 30.",
+        retryAfter: "30",
+      },
+      {
+        status: 503,
+        message: "Sending Messages is currently disabled.",
+      },
+    ];
+
+    for (const failure of failures) {
+      const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+      const tokenStore = createBrowserTokenStore({ databaseName });
+      await tokenStore.saveToken("participant-token");
+      const transport = createC3Transport({
+        baseUrl: "https://api.c3.test/",
+        fetchImpl: async (input, init) => {
+          const url = requestUrlFromInput(input);
+          if (url.pathname.endsWith("/auth/me/")) {
+            return Response.json({ data: { user: { username: "ada" } } });
+          }
+          if (init?.method === "OPTIONS") {
+            return Response.json({
+              methods: ["GET", "POST", "OPTIONS"],
+              can_send: true,
+            });
+          }
+          if (init?.method === "POST") {
+            return new Response(null, {
+              status: failure.status,
+              headers: failure.retryAfter
+                ? { "Retry-After": failure.retryAfter }
+                : undefined,
+            });
+          }
+          return url.searchParams.get("pageSize") === "1"
+            ? emptyMessageListResponse()
+            : emptyMessageListResponse(25);
+        },
+      });
+      const app = document.createElement("messenger-app");
+      app.authenticator = createC3Authenticator(transport);
+      app.messageClient = createC3MessageClient(transport);
+      app.tokenStore = tokenStore;
+      document.body.append(app);
+
+      await waitForText(app, "Sending: Available");
+      await waitForMessageLoadingToFinish(app);
+      const root = app.shadowRoot;
+      const recipient = root?.querySelector<HTMLInputElement>(
+        'input[name="recipient_username"]',
+      );
+      const body = root?.querySelector<HTMLTextAreaElement>(
+        'textarea[name="body"]',
+      );
+      const form = root?.querySelector<HTMLFormElement>("form.message-form");
+      expect(recipient).not.toBeNull();
+      expect(body).not.toBeNull();
+      expect(form).not.toBeNull();
+      if (!recipient || !body || !form) return;
+
+      recipient.value = "lin";
+      body.value = "Hello Lin";
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await waitForText(app, failure.message);
+
+      expect(
+        root?.querySelector(
+          'ul[aria-label="Recent Direct conversations"] > li',
+        ),
+      ).toBeNull();
+      if (failure.status === 503) {
+        expect(
+          root?.querySelector<HTMLButtonElement>(".message-form button")
+            ?.disabled,
+        ).toBe(true);
+      }
+      app.remove();
+    }
   });
 });
 

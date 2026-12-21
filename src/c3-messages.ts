@@ -38,6 +38,11 @@ export interface C3MessageClient {
     page: number,
     options?: C3MessageListOptions,
   ): Promise<C3MessagePage>;
+  sendMessage(
+    token: string,
+    recipientUsername: string,
+    body: string,
+  ): Promise<C3Message>;
 }
 
 export function createC3MessageClient(
@@ -80,7 +85,81 @@ export function createC3MessageClient(
 
       return parseMessagePage(body, page);
     },
+
+    async sendMessage(token, recipientUsername, body) {
+      const response = await transport.request(messagesPath, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          recipient_username: recipientUsername,
+          subject: Array.from(body.replace(/\s/g, " "))
+            .slice(0, 200)
+            .join(""),
+          body,
+        }),
+      });
+
+      if (!response.ok) {
+        throw createMessageSendError(response);
+      }
+
+      let responseBody: unknown;
+      try {
+        responseBody = await response.json();
+      } catch {
+        throw new C3ApiError("The message send response was invalid.");
+      }
+
+      if (!isRecord(responseBody) || !isC3Message(responseBody.data)) {
+        throw new C3ApiError("The message send response was invalid.");
+      }
+
+      return responseBody.data;
+    },
   };
+}
+
+function createMessageSendError(response: Response): C3ApiError {
+  switch (response.status) {
+    case 403:
+      return new C3ApiError(
+        "A valid congress ticket is required to send Messages.",
+        response.status,
+      );
+    case 404:
+      return new C3ApiError(
+        "The recipient username was not found.",
+        response.status,
+      );
+    case 422:
+      return new C3ApiError(
+        "This recipient does not accept Messages from you, or this Message was blocked.",
+        response.status,
+      );
+    case 429: {
+      const retryAfter = response.headers.get("Retry-After");
+      return new C3ApiError(
+        retryAfter
+          ? `Too many Messages sent. Retry after ${retryAfter}.`
+          : "Too many Messages sent. Please try again later.",
+        response.status,
+        retryAfter ?? undefined,
+      );
+    }
+    case 503:
+      return new C3ApiError(
+        "Sending Messages is currently disabled.",
+        response.status,
+      );
+    default:
+      return new C3ApiError(
+        `Message could not be sent (HTTP ${response.status}).`,
+        response.status,
+      );
+  }
 }
 
 function parseMessagePage(body: unknown, requestedPage: number): C3MessagePage {

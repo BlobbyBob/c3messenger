@@ -42,6 +42,8 @@ export class MessengerApp extends LitElement {
     isLoadingMessages: { state: true },
     canRetryMessages: { state: true },
     isSubmitting: { state: true },
+    isSending: { state: true },
+    sendStatus: { state: true },
   };
 
   static styles = css`
@@ -142,7 +144,15 @@ export class MessengerApp extends LitElement {
       margin-block-start: 1.5rem;
     }
 
+    .message-form {
+      display: grid;
+      gap: 0.6rem;
+      max-width: 32rem;
+      margin-block-start: 1rem;
+    }
+
     input,
+    textarea,
     button {
       min-height: 2.75rem;
       padding: 0.6rem 0.75rem;
@@ -242,6 +252,8 @@ export class MessengerApp extends LitElement {
   declare private isLoadingMessages: boolean;
   declare private canRetryMessages: boolean;
   declare private isSubmitting: boolean;
+  declare private isSending: boolean;
+  declare private sendStatus: string;
   private activeToken: string | null;
   private retryPage: number;
 
@@ -254,6 +266,8 @@ export class MessengerApp extends LitElement {
     this.isLoadingMessages = false;
     this.canRetryMessages = false;
     this.isSubmitting = false;
+    this.isSending = false;
+    this.sendStatus = "";
     this.activeToken = null;
     this.retryPage = 1;
   }
@@ -401,6 +415,55 @@ export class MessengerApp extends LitElement {
                 : ""}
             </div>
           </section>
+          ${this.authResult
+            ? html`
+                <section aria-labelledby="composer-heading">
+                  <h2 id="composer-heading">Compose a Message</h2>
+                  <form
+                    class="message-form"
+                    @submit=${this.handleSendMessage}
+                  >
+                    <label for="message-recipient">Recipient username</label>
+                    <input
+                      id="message-recipient"
+                      name="recipient_username"
+                      list="contact-suggestions"
+                      autocomplete="off"
+                      required
+                      ?disabled=${this.isSending}
+                    />
+                    <datalist id="contact-suggestions">
+                      ${conversations.map(
+                        ({ username }) =>
+                          username
+                            ? html`<option value=${username}></option>`
+                            : "",
+                      )}
+                    </datalist>
+                    <label for="message-body">Message</label>
+                    <textarea
+                      id="message-body"
+                      name="body"
+                      rows="5"
+                      required
+                      ?disabled=${this.isSending}
+                    ></textarea>
+                    <button
+                      type="submit"
+                      ?disabled=${this.isSending || !this.authResult.canSend}
+                    >
+                      ${this.isSending ? "Sending…" : "Send message"}
+                    </button>
+                    <p role="status" aria-live="polite" aria-atomic="true">
+                      ${this.sendStatus ||
+                      (this.authResult.canSend
+                        ? ""
+                        : "Sending is currently unavailable.")}
+                    </p>
+                  </form>
+                </section>
+              `
+            : ""}
           <section aria-labelledby="account-heading">
             <h2 id="account-heading">Account</h2>
             <form class="auth-form" @submit=${this.handleSubmit}>
@@ -468,6 +531,7 @@ export class MessengerApp extends LitElement {
     }
 
     this.authResult = null;
+    this.sendStatus = "";
     this.statusMessage = "Checking token…";
     this.isSubmitting = true;
 
@@ -493,6 +557,73 @@ export class MessengerApp extends LitElement {
 
   private readonly handleRetryMessages = (): void => {
     void this.loadMessages(this.retryPage);
+  };
+
+  private readonly handleSendMessage = async (event: Event): Promise<void> => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const recipient = form
+      .querySelector<HTMLInputElement>("#message-recipient")
+      ?.value.trim();
+    const body = form.querySelector<HTMLTextAreaElement>("#message-body")?.value;
+
+    if (!recipient) {
+      this.sendStatus = "Enter a recipient username.";
+      return;
+    }
+    if (!body?.trim()) {
+      this.sendStatus = "Enter a Message.";
+      return;
+    }
+    if (!this.activeToken || !this.messageClient) {
+      this.sendStatus = "Message sending is not configured.";
+      return;
+    }
+    if (!this.authResult?.canSend) {
+      this.sendStatus = "Sending is currently unavailable.";
+      return;
+    }
+
+    this.isSending = true;
+    this.sendStatus = "Sending Message…";
+    try {
+      const message = await this.messageClient.sendMessage(
+        this.activeToken,
+        recipient,
+        body,
+      );
+      const cachedMessage: CachedMessage = { ...message, direction: "sent" };
+      this.messageCache = {
+        ...this.messageCache,
+        messages: [
+          ...this.messageCache.messages,
+          cachedMessage,
+        ].sort(newestFirst),
+        page: Math.max(this.messageCache.page, 1),
+        total: this.messageCache.total + 1,
+      };
+      this.sendStatus = `Message sent to ${recipient}.`;
+      form.reset();
+
+      if (this.messageStore) {
+        try {
+          await this.messageStore.save(this.messageCache);
+        } catch (error) {
+          this.sendStatus = `Message sent to ${recipient}, but the conversation could not be saved for offline use: ${errorMessage(error)}`;
+        }
+      }
+    } catch (error) {
+      this.sendStatus = errorMessage(error);
+      if (
+        error instanceof C3ApiError &&
+        error.status === 503 &&
+        this.authResult
+      ) {
+        this.authResult = { ...this.authResult, canSend: false };
+      }
+    } finally {
+      this.isSending = false;
+    }
   };
 
   private readonly handleRefreshMessages = (): void => {

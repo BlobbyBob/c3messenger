@@ -18,6 +18,7 @@ export class C3ApiError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    readonly retryAfter?: string,
   ) {
     super(message);
     this.name = "C3ApiError";
