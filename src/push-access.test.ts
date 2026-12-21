@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import "./messenger-app";
 import {
+  createBrowserPushAccessApi,
   createBrowserPushAccessClient,
   createBrowserPushConsentStore,
 } from "./push-access";
@@ -92,6 +93,69 @@ describe("push access settings", () => {
     expect(enableCalls).toEqual(["participant-token"]);
 
     await waitForText(app, "Push notifications are enabled on 1 device.");
+  });
+
+  it("lets a new device enroll when shared push access is already enabled", async () => {
+    const tokenStore = createBrowserTokenStore({
+      databaseName: `40c3-push-add-device-${crypto.randomUUID()}`,
+    });
+    await tokenStore.saveToken("participant-token");
+    let localConsent = false;
+    let remoteState = { enabled: true, deviceCount: 2 };
+    const enabledTokens: string[] = [];
+    const app = document.createElement("messenger-app");
+    Object.assign(app, {
+      authenticator: {
+        authenticate: async () => ({
+          username: "ada",
+          canReadMessages: false,
+          canSend: false,
+        }),
+      },
+      pwaCapabilities: {
+        installed: true,
+        serviceWorkerSupported: true,
+        notificationsSupported: true,
+        pushSupported: true,
+        iosHomeScreenInstallRequired: false,
+      },
+      pushAccessClient: {
+        hasLocalConsent: async () => localConsent,
+        getState: async () => ({ ...remoteState, localConsent }),
+        checkState: async () => {
+          localConsent = true;
+          return { ...remoteState, localConsent };
+        },
+        enable: async (token: string) => {
+          enabledTokens.push(token);
+          remoteState = { enabled: true, deviceCount: 3 };
+          return { ...remoteState, localConsent: true };
+        },
+        replaceToken: async () => ({ ...remoteState, localConsent: true }),
+        revoke: async () => ({
+          enabled: false,
+          deviceCount: 0,
+          localConsent: false,
+        }),
+      },
+      tokenStore,
+    });
+    document.body.append(app);
+
+    await waitForText(app, "Signed in as ada");
+    const checkButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Check shared push access"]',
+    );
+    checkButton?.click();
+    await waitForText(app, "Push notifications are enabled on 2 devices.");
+
+    const enableButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Send access token to server for push notifications"]',
+    );
+    expect(enableButton).not.toBeNull();
+    enableButton?.click();
+    await waitForText(app, "Push notifications are enabled on 3 devices.");
+    expect(enabledTokens).toEqual(["participant-token"]);
   });
 
   it("automatically replaces relay access before saving a changed token", async () => {
@@ -378,6 +442,10 @@ describe("browser push enrollment", () => {
     const events: string[] = [];
     let consented = false;
     const client = createBrowserPushAccessClient({
+      api: createBrowserPushAccessApi(async (input) => {
+        events.push(String(input));
+        return Response.json({ enabled: true, deviceCount: 2 });
+      }),
       consentStore: {
         has: async () => consented,
         grant: async () => {
@@ -390,10 +458,6 @@ describe("browser push enrollment", () => {
         replace: async () => {
           consented = true;
         },
-      },
-      fetchImpl: async (input) => {
-        events.push(String(input));
-        return Response.json({ enabled: true, deviceCount: 2 });
       },
     });
 
@@ -424,6 +488,19 @@ describe("browser push enrollment", () => {
     publicPoint[0] = 4;
     const vapidPublicKey = btoa(String.fromCharCode(...publicPoint));
     const client = createBrowserPushAccessClient({
+      api: createBrowserPushAccessApi(async (input, init) => {
+        const url = new URL(String(input), "https://relay.example.test");
+        const method = init?.method ?? "GET";
+        events.push(`${method} ${url.pathname}`);
+        if (url.pathname === "/api/push-config") {
+          return Response.json({ vapidPublicKey });
+        }
+        if (method === "PUT") {
+          registrationInit = init;
+          return Response.json({ enabled: true, deviceCount: 1 });
+        }
+        return Response.json({ enabled: false, deviceCount: 0 });
+      }),
       consentStore: {
         has: async () => false,
         grant: async () => {
@@ -455,19 +532,6 @@ describe("browser push enrollment", () => {
             },
           },
         }),
-      },
-      fetchImpl: async (input, init) => {
-        const url = new URL(String(input), "https://relay.example.test");
-        const method = init?.method ?? "GET";
-        events.push(`${method} ${url.pathname}`);
-        if (url.pathname === "/api/push-config") {
-          return Response.json({ vapidPublicKey });
-        }
-        if (method === "PUT") {
-          registrationInit = init;
-          return Response.json({ enabled: true, deviceCount: 1 });
-        }
-        return Response.json({ enabled: false, deviceCount: 0 });
       },
     });
 

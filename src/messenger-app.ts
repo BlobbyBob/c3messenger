@@ -982,9 +982,10 @@ export class MessengerApp extends LitElement {
                       Turn off push notifications
                     </button>
                   `
-                    : this.pwaCapabilities.pushSupported &&
-                        this.pushAccessClient
-                      ? html`
+                    : ""}
+                  ${this.pwaCapabilities.pushSupported &&
+                  this.pushAccessClient
+                    ? html`
                     <button
                       type="button"
                       aria-label="Send access token to server for push notifications"
@@ -996,6 +997,8 @@ export class MessengerApp extends LitElement {
                         : "Send access token to server for push notifications"}
                     </button>
                   `
+                    : this.pushAccessState.enabled
+                      ? ""
                       : html`<p>
                           Push notifications are not supported in this browser
                           or installation.
@@ -1104,55 +1107,57 @@ export class MessengerApp extends LitElement {
 
   private readonly handleEnablePush = async (): Promise<void> => {
     const token = this.activeToken;
-    if (!token || !this.pushAccessClient || this.isChangingPushAccess) return;
+    const client = this.pushAccessClient;
+    if (!token || !client) return;
 
-    this.isChangingPushAccess = true;
-    this.pushAccessRefreshGeneration += 1;
-    this.pushAccessStatus = "";
-    try {
-      this.pushAccessState = await this.pushAccessClient.enable(token);
-      this.pushAccessKnown = true;
-    } catch (error) {
-      this.pushAccessStatus = `Push enrollment failed: ${errorMessage(error)}`;
-    } finally {
-      this.isChangingPushAccess = false;
-    }
+    await this.performPushAccessAction(
+      () => client.enable(token),
+      "Push enrollment failed: ",
+    );
   };
 
   private readonly handleCheckPushAccess = async (): Promise<void> => {
     const token = this.activeToken;
-    if (!token || !this.pushAccessClient || this.isChangingPushAccess) return;
+    const client = this.pushAccessClient;
+    if (!token || !client) return;
 
-    this.isChangingPushAccess = true;
-    this.pushAccessRefreshGeneration += 1;
-    this.pushAccessStatus = "Checking shared push access…";
-    try {
-      this.pushAccessState = await this.pushAccessClient.checkState(token);
-      this.pushAccessKnown = true;
-      this.pushAccessStatus = "";
-    } catch (error) {
-      this.pushAccessStatus = `Push access could not be checked: ${errorMessage(error)}`;
-    } finally {
-      this.isChangingPushAccess = false;
-    }
+    await this.performPushAccessAction(
+      () => client.checkState(token),
+      "Push access could not be checked: ",
+      "Checking shared push access…",
+    );
   };
 
   private readonly handleDisablePush = async (): Promise<void> => {
     const token = this.activeToken;
-    if (!token || !this.pushAccessClient || this.isChangingPushAccess) return;
+    const client = this.pushAccessClient;
+    if (!token || !client) return;
 
+    await this.performPushAccessAction(
+      () => client.revoke(token),
+      "Push access could not be removed: ",
+    );
+  };
+
+  private async performPushAccessAction(
+    action: () => Promise<PushAccessState>,
+    errorPrefix: string,
+    pendingStatus = "",
+  ): Promise<void> {
+    if (this.isChangingPushAccess) return;
     this.isChangingPushAccess = true;
     this.pushAccessRefreshGeneration += 1;
-    this.pushAccessStatus = "";
+    this.pushAccessStatus = pendingStatus;
     try {
-      this.pushAccessState = await this.pushAccessClient.revoke(token);
+      this.pushAccessState = await action();
       this.pushAccessKnown = true;
+      this.pushAccessStatus = "";
     } catch (error) {
-      this.pushAccessStatus = `Push access could not be removed: ${errorMessage(error)}`;
+      this.pushAccessStatus = `${errorPrefix}${errorMessage(error)}`;
     } finally {
       this.isChangingPushAccess = false;
     }
-  };
+  }
 
   private async refreshPushAccess(token: string): Promise<void> {
     const generation = ++this.pushAccessRefreshGeneration;

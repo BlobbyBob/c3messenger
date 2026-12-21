@@ -9,6 +9,7 @@ import { MessengerApp } from "./messenger-app";
 import { createBrowserTokenStore } from "./token-store";
 import { isRecord } from "./guards";
 import {
+  createBrowserPushAccessApi,
   createBrowserPushAccessClient,
   createBrowserPushConsentStore,
 } from "./push-access";
@@ -43,6 +44,7 @@ app.pwaCapabilities = detectPwaCapabilities({
   pushManager: typeof PushManager !== "undefined",
 });
 app.pushAccessClient = createBrowserPushAccessClient({
+  api: createBrowserPushAccessApi(),
   notification:
     typeof Notification === "undefined" ? undefined : Notification,
   serviceWorker:

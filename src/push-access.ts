@@ -28,6 +28,17 @@ export interface PushConsentStore {
   replace(previousToken: string, token: string): Promise<void>;
 }
 
+export interface PushAccessApi {
+  getConfig(): Promise<{ vapidPublicKey: string }>;
+  getState(token: string): Promise<PushRelayState>;
+  register(
+    token: string,
+    subscription?: BrowserPushSubscription,
+    previousToken?: string,
+  ): Promise<PushRelayState>;
+  revoke(token: string): Promise<PushRelayState>;
+}
+
 export interface PushNotificationApi {
   readonly permission: NotificationPermission;
   requestPermission(): Promise<NotificationPermission>;
@@ -59,7 +70,7 @@ export interface BrowserPushAccessClientOptions {
   notification?: PushNotificationApi;
   serviceWorker?: PushServiceWorkerContainer;
   consentStore: PushConsentStore;
-  fetchImpl?: PushFetch;
+  api: PushAccessApi;
 }
 
 const consentStorageKey = "fortyC3MessengerPushConsentToken";
@@ -100,11 +111,29 @@ export function createBrowserPushConsentStore(
   };
 }
 
+export function createBrowserPushAccessApi(
+  fetchImpl: PushFetch = globalThis.fetch,
+): PushAccessApi {
+  return {
+    getConfig: () => requestVapidConfig(fetchImpl),
+    getState: (token) => requestPushState(fetchImpl, token),
+    register: (token, subscription, previousToken) =>
+      registerPushAccess(fetchImpl, token, subscription, previousToken),
+    async revoke(token) {
+      const response = await fetchImpl("/api/push-access", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return readPushStateResponse(response);
+    },
+  };
+}
+
 export function createBrowserPushAccessClient({
   notification,
   serviceWorker,
   consentStore,
-  fetchImpl = globalThis.fetch,
+  api,
 }: BrowserPushAccessClientOptions): PushAccessClient {
   return {
     hasLocalConsent(token) {
@@ -112,11 +141,11 @@ export function createBrowserPushAccessClient({
     },
 
     getState(token) {
-      return getConsentedPushState(consentStore, fetchImpl, token);
+      return getConsentedPushState(consentStore, api, token);
     },
 
     async checkState(token) {
-      const state = await requestPushState(fetchImpl, token);
+      const state = await api.getState(token);
       await consentStore.grant(token);
       return { ...state, localConsent: true };
     },
@@ -131,7 +160,7 @@ export function createBrowserPushAccessClient({
       await requestNotificationPermission(notification);
       await consentStore.grant(token);
 
-      const { vapidPublicKey } = await requestVapidConfig(fetchImpl);
+      const { vapidPublicKey } = await api.getConfig();
       const registration = await serviceWorker.ready;
       const existingSubscription =
         await registration.pushManager.getSubscription();
@@ -141,7 +170,7 @@ export function createBrowserPushAccessClient({
           userVisibleOnly: true,
           applicationServerKey: decodeVapidPublicKey(vapidPublicKey),
         }));
-      const state = await registerPushAccess(fetchImpl, token, subscription);
+      const state = await api.register(token, subscription);
       return { ...state, localConsent: true };
     },
 
@@ -151,8 +180,7 @@ export function createBrowserPushAccessClient({
         : undefined;
       const subscription =
         await registration?.pushManager.getSubscription();
-      const state = await registerPushAccess(
-        fetchImpl,
+      const state = await api.register(
         token,
         subscription ?? undefined,
         previousToken,
@@ -162,11 +190,7 @@ export function createBrowserPushAccessClient({
     },
 
     async revoke(token) {
-      const response = await fetchImpl("/api/push-access", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const state = await readPushStateResponse(response);
+      const state = await api.revoke(token);
       await consentStore.clear(token);
       return { ...state, localConsent: false };
     },
@@ -199,13 +223,13 @@ async function requestPushState(
 
 async function getConsentedPushState(
   consentStore: PushConsentStore,
-  fetchImpl: PushFetch,
+  api: PushAccessApi,
   token: string,
 ): Promise<PushAccessState> {
   if (!(await consentStore.has(token))) {
     return { enabled: false, deviceCount: 0, localConsent: false };
   }
-  const state = await requestPushState(fetchImpl, token);
+  const state = await api.getState(token);
   return { ...state, localConsent: true };
 }
 

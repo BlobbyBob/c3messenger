@@ -82,10 +82,13 @@ describe("push relay enrollment API", () => {
       vapidPublicKey: "public-vapid-key",
     });
 
-    const storedRows = database
-      .query("SELECT token_hash, encrypted_token FROM push_tokens")
-      .all();
-    expect(JSON.stringify(storedRows)).not.toContain(token);
+    const storeWithDifferentKey = await createPushAccessStore(
+      database,
+      new Uint8Array(32).fill(24),
+    );
+    await expect(storeWithDifferentKey.getPollTargets()).rejects.toThrow(
+      "A stored push token could not be decrypted.",
+    );
   });
 
   it("persists multiple device subscriptions and the cursor across restarts", async () => {
