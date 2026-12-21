@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { createc3Transport } from "./c3-transport";
 
 describe("C3 API transport", () => {
@@ -22,7 +22,7 @@ describe("C3 API transport", () => {
       headers: { Authorization: "Bearer test-token" },
     });
 
-    expect(requestedUrl?.href).toBe("https://api.40c3.test/v1/messages/");
+    expect(requestedUrl?.href).toBe("https://api.c3.test/v1/messages/");
     expect(requestInit?.headers).toEqual({
       Authorization: "Bearer test-token",
     });

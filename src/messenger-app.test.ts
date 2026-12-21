@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "bun:test";
 import "./messenger-app";
 
 describe("40C3 Messenger shell", () => {

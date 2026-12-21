@@ -2,9 +2,14 @@ export interface C3Transport {
   request(path: string, init?: RequestInit): Promise<Response>;
 }
 
+export type FetchImplementation = (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+
 export interface C3TransportOptions {
   baseUrl: string | URL;
-  fetchImpl?: typeof fetch;
+  fetchImpl?: FetchImplementation;
 }
 
 export function createc3Transport({
