@@ -44,6 +44,7 @@ export class MessengerApp extends LitElement {
     messageCache: { state: true },
     messagesStatus: { state: true },
     isLoadingMessages: { state: true },
+    isSynchronizingMessages: { state: true },
     canRetryMessages: { state: true },
     isSubmitting: { state: true },
     isSending: { state: true },
@@ -299,6 +300,7 @@ export class MessengerApp extends LitElement {
   declare private messageCache: MessageCache;
   declare private messagesStatus: string;
   declare private isLoadingMessages: boolean;
+  declare private isSynchronizingMessages: boolean;
   declare private canRetryMessages: boolean;
   declare private isSubmitting: boolean;
   declare private isSending: boolean;
@@ -306,7 +308,7 @@ export class MessengerApp extends LitElement {
   declare private activeConversationKey: string | null;
   declare private readStatus: string;
   private activeToken: string | null;
-  private retryPage: number;
+  private historySyncGeneration: number;
 
   constructor() {
     super();
@@ -315,6 +317,7 @@ export class MessengerApp extends LitElement {
     this.messageCache = createEmptyMessageCache();
     this.messagesStatus = "Connect to load recent Messages.";
     this.isLoadingMessages = false;
+    this.isSynchronizingMessages = false;
     this.canRetryMessages = false;
     this.isSubmitting = false;
     this.isSending = false;
@@ -322,7 +325,7 @@ export class MessengerApp extends LitElement {
     this.activeConversationKey = null;
     this.readStatus = "";
     this.activeToken = null;
-    this.retryPage = 1;
+    this.historySyncGeneration = 0;
   }
 
   connectedCallback(): void {
@@ -332,6 +335,7 @@ export class MessengerApp extends LitElement {
 
   disconnectedCallback(): void {
     window.removeEventListener("popstate", this.handlePopState);
+    this.cancelHistorySync();
     super.disconnectedCallback();
   }
 
@@ -371,7 +375,6 @@ export class MessengerApp extends LitElement {
       this.statusMessage = errorMessage(error);
       if (this.activeToken && this.messageClient) {
         this.canRetryMessages = true;
-        this.retryPage = 1;
       }
       if (this.messageCache.messages.length > 0) {
         this.messagesStatus = "Could not refresh Messages. Showing saved Messages.";
@@ -525,12 +528,15 @@ export class MessengerApp extends LitElement {
                     <button
                       type="button"
                       aria-label="Load older messages"
-                      ?disabled=${this.isLoadingMessages}
+                      ?disabled=${this.isLoadingMessages ||
+                      this.isSynchronizingMessages}
                       @click=${this.handleLoadOlder}
                     >
-                      ${this.isLoadingMessages
-                        ? "Loading…"
-                        : "Load older messages"}
+                      ${this.isSynchronizingMessages
+                        ? "Synchronizing…"
+                        : this.isLoadingMessages
+                          ? "Loading…"
+                          : "Load older messages"}
                     </button>
                   `
                 : ""}
@@ -539,7 +545,8 @@ export class MessengerApp extends LitElement {
                     <button
                       type="button"
                       aria-label="Refresh messages"
-                      ?disabled=${this.isLoadingMessages}
+                      ?disabled=${this.isLoadingMessages ||
+                      this.isSynchronizingMessages}
                       @click=${this.handleRefreshMessages}
                     >
                       Refresh messages
@@ -689,6 +696,7 @@ export class MessengerApp extends LitElement {
     try {
       const result = await this.authenticator.authenticate(token);
       await this.tokenStore.saveToken(token);
+      this.cancelHistorySync();
       this.authResult = result;
       this.activeToken = token;
       await this.useAuthenticatedAccount(result.username);
@@ -703,11 +711,11 @@ export class MessengerApp extends LitElement {
   };
 
   private readonly handleLoadOlder = (): void => {
-    void this.loadMessages(this.messageCache.page + 1);
+    void this.synchronizeMessageHistory();
   };
 
   private readonly handleRetryMessages = (): void => {
-    void this.loadMessages(this.retryPage);
+    void this.loadRecentMessages();
   };
 
   private readonly handleSendMessage = async (event: Event): Promise<void> => {
@@ -778,7 +786,7 @@ export class MessengerApp extends LitElement {
   };
 
   private readonly handleRefreshMessages = (): void => {
-    void this.loadMessages(1);
+    void this.loadRecentMessages();
   };
 
   private readonly handleOpenConversation = async (key: string): Promise<void> => {
@@ -1014,6 +1022,7 @@ export class MessengerApp extends LitElement {
       this.messageCache.username &&
       username !== this.messageCache.username
     ) {
+      this.cancelHistorySync();
       this.activeConversationKey = null;
       this.readStatus = "";
       this.messageCache = createEmptyMessageCache(username);
@@ -1035,68 +1044,151 @@ export class MessengerApp extends LitElement {
         "Message access is unavailable. Use a token with message access.";
       return;
     }
-    await this.loadMessages(1);
+    if (await this.loadMessages(1)) {
+      void this.synchronizeMessageHistory();
+    }
   }
 
-  private async loadMessages(page: number): Promise<void> {
-    if (!this.activeToken || !this.messageClient) {
-      this.messagesStatus = "Message loading is not configured.";
+  private async synchronizeMessageHistory(): Promise<void> {
+    if (
+      this.isSynchronizingMessages ||
+      !this.hasMoreMessages ||
+      !this.activeToken ||
+      !this.messageClient
+    ) {
       return;
     }
 
+    const generation = this.historySyncGeneration;
+    this.isSynchronizingMessages = true;
+    try {
+      while (this.hasMoreMessages && generation === this.historySyncGeneration) {
+        const loaded = await this.loadMessages(
+          this.messageCache.page + 1,
+          true,
+          generation,
+        );
+        if (!loaded) return;
+      }
+    } finally {
+      if (generation === this.historySyncGeneration) {
+        this.isSynchronizingMessages = false;
+      }
+    }
+  }
+
+  private cancelHistorySync(): void {
+    this.historySyncGeneration += 1;
+    this.isSynchronizingMessages = false;
+    this.isLoadingMessages = false;
+  }
+
+  private async loadMessages(
+    page: number,
+    backgroundSync = false,
+    generation = this.historySyncGeneration,
+  ): Promise<boolean> {
+    if (!this.activeToken || !this.messageClient) {
+      this.messagesStatus = "Message loading is not configured.";
+      return false;
+    }
+    if (this.isLoadingMessages) {
+      return false;
+    }
+
+    const token = this.activeToken;
     this.isLoadingMessages = true;
     this.canRetryMessages = false;
-    this.retryPage = page;
     this.messagesStatus =
-      page === 1 ? "Loading recent Messages…" : "Loading older Messages…";
+      backgroundSync
+        ? this.historySyncProgress()
+        : page === 1
+          ? "Loading recent Messages…"
+          : "Loading older Messages…";
 
     try {
       const username =
         this.authResult?.username ?? this.messageCache.username;
       const result = username
-        ? await this.messageClient.listMessages(this.activeToken, page)
+        ? await this.messageClient.listMessages(token, page)
         : await this.listMessagesWithoutUsername(page);
-      const messages =
-        page === 1
-          ? result.data
-          : [...this.messageCache.messages, ...result.data];
+      if (
+        generation !== this.historySyncGeneration ||
+        token !== this.activeToken
+      ) {
+        return false;
+      }
+      const restartHistory =
+        page === 1 &&
+        this.messageCache.page > 1 &&
+        (this.messageCache.total !== result.pagination.total ||
+          this.messageCache.pageSize !== result.pagination.pageSize);
       this.messageCache = {
         ...this.messageCache,
-        messages: messages.sort(newestFirst),
+        messages: mergeCachedMessages(this.messageCache.messages, result.data),
         username:
           this.authResult?.username ?? this.messageCache.username,
-        page: result.pagination.page,
+        page: restartHistory
+          ? 1
+          : Math.max(this.messageCache.page, result.pagination.page),
         pageSize: result.pagination.pageSize,
         total: result.pagination.total,
       };
-      this.messagesStatus =
-        this.messageCache.messages.length > 0
-          ? `${this.messageCache.messages.length} Messages loaded.`
-          : "No recent Messages.";
 
       if (this.messageStore) {
         try {
           await this.messageStore.save(this.messageCache);
         } catch (error) {
-          this.messagesStatus = `Messages loaded, but could not be saved for offline use: ${errorMessage(error)}`;
+          this.messagesStatus = backgroundSync
+            ? `History sync incomplete. Messages could not be saved for offline use: ${errorMessage(error)}`
+            : `Messages loaded, but could not be saved for offline use: ${errorMessage(error)}`;
+          this.canRetryMessages = true;
+          return false;
         }
       }
+
+      this.messagesStatus = this.hasMoreMessages
+        ? this.historySyncProgress()
+        : this.messageCache.messages.length > 0
+          ? `${this.messageCache.messages.length} Messages synchronized.`
+          : "No recent Messages.";
 
       if (this.activeConversationKey) {
         await this.markConversationMessagesRead(this.activeConversationKey);
       }
+      return true;
     } catch (error) {
-      this.messagesStatus =
-        error instanceof C3ApiError && error.status === 403
-          ? error.message
-          : `Messages could not be loaded: ${errorMessage(error)}`;
-      if (this.messageCache.messages.length > 0) {
-        this.messagesStatus += " Showing saved Messages.";
+      if (
+        generation !== this.historySyncGeneration ||
+        token !== this.activeToken
+      ) {
+        return false;
+      }
+      if (backgroundSync) {
+        this.messagesStatus = `History sync incomplete. ${errorMessage(error)} Older Messages will resume when you return or retry.`;
+      } else {
+        this.messagesStatus =
+          error instanceof C3ApiError && error.status === 403
+            ? error.message
+            : `Messages could not be loaded: ${errorMessage(error)}`;
+        if (this.messageCache.messages.length > 0) {
+          this.messagesStatus += " Showing saved Messages.";
+        }
       }
       this.canRetryMessages = true;
+      return false;
     } finally {
-      this.isLoadingMessages = false;
+      if (generation === this.historySyncGeneration) {
+        this.isLoadingMessages = false;
+      }
     }
+  }
+
+  private historySyncProgress(): string {
+    const totalPages = Math.ceil(
+      this.messageCache.total / this.messageCache.pageSize,
+    );
+    return `Synchronizing message history: page ${this.messageCache.page} of ${totalPages}…`;
   }
 
   private async listMessagesWithoutUsername(
@@ -1125,7 +1217,7 @@ export class MessengerApp extends LitElement {
       ],
       pagination: {
         page,
-        pageSize: Math.max(
+        pageSize: Math.min(
           sent.pagination.pageSize,
           received.pagination.pageSize,
         ),
@@ -1144,6 +1236,37 @@ function readConversationHistoryKey(state: unknown): string | null {
 
 function newestFirst(left: CachedMessage, right: CachedMessage): number {
   return Date.parse(right.timestamp) - Date.parse(left.timestamp);
+}
+
+function mergeCachedMessages(
+  existing: CachedMessage[],
+  incoming: CachedMessage[],
+): CachedMessage[] {
+  const messages = new Map<string, CachedMessage>();
+  for (const message of [...existing, ...incoming]) {
+    const key =
+      message.id === null
+        ? JSON.stringify([
+            message.timestamp,
+            message.subject,
+            message.body,
+            message.sender?.username,
+            message.recipient.username,
+          ])
+        : `id:${message.id}`;
+    const previous = messages.get(key);
+    messages.set(
+      key,
+      previous
+        ? {
+            ...previous,
+            ...message,
+            direction: message.direction ?? previous.direction,
+          }
+        : message,
+    );
+  }
+  return [...messages.values()].sort(newestFirst);
 }
 
 function errorMessage(error: unknown): string {

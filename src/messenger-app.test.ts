@@ -244,7 +244,7 @@ describe("40C3 Messenger shell", () => {
     expect(app.shadowRoot?.textContent).toContain("Saved token validated.");
   });
 
-  it("loads paginated messages and groups them by peer username", async () => {
+  it("synchronizes paginated messages and groups them by peer username", async () => {
     const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({ databaseName });
     await tokenStore.saveToken("participant-token");
@@ -294,6 +294,11 @@ describe("40C3 Messenger shell", () => {
         "Zara preview",
       ),
     ];
+    let resolvePageTwo: ((response: Response) => void) | undefined;
+    const pendingPageTwo = new Promise<Response>((resolve) => {
+      resolvePageTwo = resolve;
+    });
+    let pageTwoRequested = false;
     const requests: Array<{ url: URL; authorization: string | null }> = [];
     const transport = createC3Transport({
       baseUrl: "https://api.c3.test/",
@@ -319,8 +324,12 @@ describe("40C3 Messenger shell", () => {
         }
 
         const page = Number(url.searchParams.get("page") ?? 1);
+        if (page === 2) {
+          pageTwoRequested = true;
+          return pendingPageTwo;
+        }
         return Response.json({
-          data: page === 1 ? pageOne : pageTwo,
+          data: pageOne,
           pagination: { page_size: 25, page, total: 27 },
         });
       },
@@ -356,13 +365,18 @@ describe("40C3 Messenger shell", () => {
       root?.querySelectorAll('ul[aria-label="Messages with lin"] > li'),
     ).toHaveLength(24);
 
-    await waitForEnabledButton(app, 'button[aria-label="Load older messages"]');
-    const loadOlder = root?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Load older messages"]',
+    await waitForText(app, "Synchronizing message history");
+    expect(pageTwoRequested).toBe(true);
+    expect(resolvePageTwo).not.toBeUndefined();
+    if (!resolvePageTwo) return;
+    resolvePageTwo(
+      Response.json({
+        data: pageTwo,
+        pagination: { page_size: 25, page: 2, total: 27 },
+      }),
     );
-    expect(loadOlder).not.toBeNull();
-    loadOlder?.click();
     await waitForText(app, "Older page Lin preview");
+    await waitForText(app, "27 Messages synchronized.");
     expect(
       root?.querySelectorAll('ul[aria-label="Messages with lin"] > li'),
     ).toHaveLength(25);
@@ -401,6 +415,330 @@ describe("40C3 Messenger shell", () => {
     expect(
       root?.querySelectorAll(`${conversationList} > li`),
     ).toHaveLength(3);
+  });
+
+  it("keeps recent conversations usable while synchronizing older Messages", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const pageOne = Array.from({ length: 25 }, (_, index) =>
+      createMessage(
+        `recent-${index}`,
+        "ada",
+        "lin",
+        `2026-12-21T14:${String(59 - index).padStart(2, "0")}:00Z`,
+        "Recent from Lin",
+        index === 0 ? "Most recent preview" : "Recent Lin preview",
+      ),
+    );
+    let resolvePageTwo: ((response: Response) => void) | undefined;
+    const pendingPageTwo = new Promise<Response>((resolve) => {
+      resolvePageTwo = resolve;
+    });
+    let pageTwoRequested = false;
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        const page = Number(url.searchParams.get("page") ?? 1);
+        if (page === 2) {
+          pageTwoRequested = true;
+          return pendingPageTwo;
+        }
+        return Response.json({
+          data: pageOne,
+          pagination: { page_size: 25, page, total: 26 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Most recent preview");
+    await waitForText(app, "Synchronizing message history");
+
+    const root = app.shadowRoot;
+    expect(pageTwoRequested).toBe(true);
+    expect(
+      root?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with lin"]',
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      root?.querySelectorAll(
+        'ul[aria-label="Recent Direct conversations"] > li',
+      ),
+    ).toHaveLength(1);
+
+    expect(resolvePageTwo).not.toBeUndefined();
+    if (!resolvePageTwo) return;
+    resolvePageTwo(
+      Response.json({
+        data: [
+          createMessage(
+            "older-zara",
+            "ada",
+            "zara",
+            "2026-12-20T13:00:00Z",
+            "Older from Zara",
+            "Zara historical preview",
+          ),
+        ],
+        pagination: { page_size: 25, page: 2, total: 26 },
+      }),
+    );
+    await waitForText(app, "Zara historical preview");
+    await waitForText(app, "26 Messages synchronized.");
+
+    expect(
+      root?.querySelectorAll(
+        'ul[aria-label="Recent Direct conversations"] > li',
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("resumes an interrupted history sync from its last saved page", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const messageDatabaseName = `${databaseName}-messages`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const pageOne = Array.from({ length: 25 }, (_, index) =>
+      createMessage(
+        `page-one-${index}`,
+        "ada",
+        "lin",
+        `2026-12-21T14:${String(59 - index).padStart(2, "0")}:00Z`,
+        "Recent from Lin",
+        index === 0 ? "Most recent preview" : "Recent Lin preview",
+      ),
+    );
+    const pageTwo = Array.from({ length: 25 }, (_, index) =>
+      createMessage(
+        `page-two-${index}`,
+        "ada",
+        "mo",
+        `2026-12-20T14:${String(59 - index).padStart(2, "0")}:00Z`,
+        "Older from Mo",
+        index === 0 ? "Page two history preview" : "Older Mo preview",
+      ),
+    );
+    const pageThree = [
+      createMessage(
+        "page-three-1",
+        "ada",
+        "zara",
+        "2026-12-19T14:00:00Z",
+        "Oldest from Zara",
+        "Final historical preview",
+      ),
+    ];
+    let history = [...pageOne, ...pageTwo, ...pageThree];
+    const requestedPages: number[] = [];
+    let failPageThree = true;
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+
+        const page = Number(url.searchParams.get("page") ?? 1);
+        requestedPages.push(page);
+        if (page === 3 && failPageThree) {
+          failPageThree = false;
+          return Response.json({ errors: [] }, { status: 500 });
+        }
+        return Response.json({
+          data: history.slice((page - 1) * 25, page * 25),
+          pagination: { page_size: 25, page, total: history.length },
+        });
+      },
+    });
+    const createApp = () => {
+      const app = document.createElement("messenger-app");
+      app.authenticator = createC3Authenticator(transport);
+      app.messageClient = createC3MessageClient(transport);
+      app.messageStore = createBrowserMessageStore({
+        databaseName: messageDatabaseName,
+      });
+      app.tokenStore = createBrowserTokenStore({ databaseName });
+      document.body.append(app);
+      return app;
+    };
+
+    const firstApp = createApp();
+    await waitForText(firstApp, "Page two history preview");
+    await waitForText(firstApp, "History sync incomplete.");
+    firstApp.remove();
+
+    const resumedApp = createApp();
+    await waitForText(resumedApp, "Final historical preview");
+    await waitForText(resumedApp, "51 Messages synchronized.");
+
+    expect(requestedPages).toEqual([1, 2, 3, 1, 3]);
+    expect(
+      resumedApp.shadowRoot?.querySelectorAll(
+        'ul[aria-label="Recent Direct conversations"] > li',
+      ),
+    ).toHaveLength(3);
+
+    const newMessages = Array.from({ length: 26 }, (_, index) =>
+      createMessage(
+        `new-message-${index}`,
+        "ada",
+        index === 25 ? "ivy" : "zara",
+        `2026-12-22T14:${String(59 - index).padStart(2, "0")}:00Z`,
+        "New Message",
+        index === 25 ? "Ivy historical preview" : "New Zara preview",
+      ),
+    );
+    history = [...newMessages, ...history];
+    const updatedApp = createApp();
+    await waitForText(updatedApp, "Ivy historical preview");
+    await waitForText(updatedApp, "77 Messages synchronized.");
+
+    expect(requestedPages).toEqual([1, 2, 3, 1, 3, 1, 2, 3, 4]);
+    expect(
+      updatedApp.shadowRoot?.querySelectorAll(
+        'ul[aria-label="Recent Direct conversations"] > li',
+      ),
+    ).toHaveLength(4);
+  });
+
+  it("does not mix an old account's history into the newly authenticated account", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("ada-token");
+    let resolveAdaPageTwo: ((response: Response) => void) | undefined;
+    const pendingAdaPageTwo = new Promise<Response>((resolve) => {
+      resolveAdaPageTwo = resolve;
+    });
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        const authorization = new Headers(init?.headers).get("Authorization");
+        if (url.pathname.endsWith("/auth/me/")) {
+          const username =
+            authorization === "Bearer bob-token" ? "bob" : "ada";
+          return Response.json({ data: { user: { username } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        if (authorization === "Bearer bob-token") {
+          return Response.json({
+            data: [
+              createMessage(
+                "bob-message",
+                "bob",
+                "zara",
+                "2026-12-21T15:00:00Z",
+                "Bob's recent Message",
+                "Bob recent preview",
+              ),
+            ],
+            pagination: { page_size: 25, page: 1, total: 1 },
+          });
+        }
+        const page = Number(url.searchParams.get("page") ?? 1);
+        if (page === 2) return pendingAdaPageTwo;
+        return Response.json({
+          data: [
+            createMessage(
+              "ada-message",
+              "ada",
+              "lin",
+              "2026-12-21T14:00:00Z",
+              "Ada's recent Message",
+              "Ada recent preview",
+            ),
+          ],
+          pagination: { page_size: 25, page, total: 26 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Synchronizing message history");
+    const accountForm = app.shadowRoot?.querySelector<HTMLFormElement>(
+      "form.auth-form",
+    );
+    const tokenInput = accountForm?.querySelector<HTMLInputElement>("#api-token");
+    expect(accountForm).not.toBeNull();
+    expect(tokenInput).not.toBeNull();
+    if (!accountForm || !tokenInput) return;
+
+    tokenInput.value = "bob-token";
+    accountForm.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await waitForText(app, "Bob recent preview");
+
+    expect(resolveAdaPageTwo).not.toBeUndefined();
+    if (!resolveAdaPageTwo) return;
+    resolveAdaPageTwo(
+      Response.json({
+        data: [
+          createMessage(
+            "ada-old-message",
+            "ada",
+            "lin",
+            "2026-12-20T14:00:00Z",
+            "Ada's older Message",
+            "Ada old preview",
+          ),
+        ],
+        pagination: { page_size: 25, page: 2, total: 26 },
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await app.updateComplete;
+
+    expect(app.shadowRoot?.textContent).toContain("Signed in as bob");
+    expect(app.shadowRoot?.textContent).toContain("Bob recent preview");
+    expect(app.shadowRoot?.textContent).not.toContain("Ada old preview");
   });
 
   it("marks received Messages as read only after opening a Direct conversation", async () => {
@@ -610,12 +948,16 @@ describe("40C3 Messenger shell", () => {
     expect(app.shadowRoot?.textContent).not.toContain("2 unread");
   });
 
-  it("marks newly visible received Messages as read when loading older history", async () => {
+  it("marks newly visible received Messages as read during history sync", async () => {
     const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({ databaseName });
     await tokenStore.saveToken("participant-token");
     const receivedMessageId = "0f7d0b92-1660-4734-bdc2-af95b62001b9";
     const markReadPayloads: unknown[] = [];
+    let resolvePageTwo: ((response: Response) => void) | undefined;
+    const pendingPageTwo = new Promise<Response>((resolve) => {
+      resolvePageTwo = resolve;
+    });
     const transport = createC3Transport({
       baseUrl: "https://api.c3.test/",
       fetchImpl: async (input, init) => {
@@ -637,6 +979,7 @@ describe("40C3 Messenger shell", () => {
           return emptyMessageListResponse();
         }
         const page = Number(url.searchParams.get("page") ?? 1);
+        if (page === 2) return pendingPageTwo;
         return Response.json({
           data:
             page === 1
@@ -671,6 +1014,7 @@ describe("40C3 Messenger shell", () => {
     document.body.append(app);
 
     await waitForText(app, "Sent Message preview");
+    await waitForText(app, "Synchronizing message history");
     app.shadowRoot
       ?.querySelector<HTMLButtonElement>(
         'button[aria-label="Open conversation with lin"]',
@@ -679,11 +1023,23 @@ describe("40C3 Messenger shell", () => {
     await app.updateComplete;
     expect(markReadPayloads).toHaveLength(0);
 
-    app.shadowRoot
-      ?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Load older messages"]',
-      )
-      ?.click();
+    expect(resolvePageTwo).not.toBeUndefined();
+    if (!resolvePageTwo) return;
+    resolvePageTwo(
+      Response.json({
+        data: [
+          createMessage(
+            receivedMessageId,
+            "lin",
+            "ada",
+            "2026-12-21T14:00:00Z",
+            "Received",
+            "Older received Message",
+          ),
+        ],
+        pagination: { page_size: 1, page: 2, total: 2 },
+      }),
+    );
     await waitForText(app, "1 Message marked as read.");
 
     expect(markReadPayloads).toEqual([
@@ -781,6 +1137,29 @@ describe("40C3 Messenger shell", () => {
       "Received from Mo",
       "Received preview",
     );
+    const sentPageOne = [
+      sentMessage,
+      ...Array.from({ length: 24 }, (_, index) =>
+        createMessage(
+          `sent-page-one-${index}`,
+          "ada",
+          "lin",
+          `2026-12-20T14:${String(59 - index).padStart(2, "0")}:00Z`,
+          "Sent to Lin",
+          "Sent preview",
+        ),
+      ),
+    ];
+    const sentPageTwo = Array.from({ length: 5 }, (_, index) =>
+      createMessage(
+        `sent-page-two-${index}`,
+        "ada",
+        "lin",
+        `2026-12-19T14:${String(59 - index).padStart(2, "0")}:00Z`,
+        "Older sent to Lin",
+        "Older Sent preview",
+      ),
+    );
     const requests: URL[] = [];
     const transport = createC3Transport({
       baseUrl: "https://api.c3.test/",
@@ -799,22 +1178,20 @@ describe("40C3 Messenger shell", () => {
         if (url.searchParams.get("pageSize") === "1") {
           return emptyMessageListResponse();
         }
+        const page = Number(url.searchParams.get("page") ?? 1);
         if (url.searchParams.get("sent") === "true") {
           return Response.json({
-            data: [sentMessage],
-            pagination: { page_size: 25, page: 1, total: 1 },
+            data: page === 1 ? sentPageOne : sentPageTwo,
+            pagination: { page_size: 25, page, total: 30 },
           });
         }
         if (url.searchParams.get("received") === "true") {
           return Response.json({
-            data: [receivedMessage],
-            pagination: { page_size: 25, page: 1, total: 1 },
+            data: page === 1 ? [receivedMessage] : [],
+            pagination: { page_size: 25, page, total: 1 },
           });
         }
-        return Response.json({
-          data: [sentMessage, receivedMessage],
-          pagination: { page_size: 25, page: 1, total: 2 },
-        });
+        return emptyMessageListResponse(25);
       },
     });
     const app = document.createElement("messenger-app");
@@ -828,6 +1205,7 @@ describe("40C3 Messenger shell", () => {
 
     await waitForText(app, "Sent preview");
     await waitForText(app, "Received preview");
+    await waitForText(app, "31 Messages synchronized.");
 
     const conversationHeadings = Array.from(
       app.shadowRoot?.querySelectorAll(
@@ -840,6 +1218,20 @@ describe("40C3 Messenger shell", () => {
     ).toBe(true);
     expect(
       requests.some((url) => url.searchParams.get("received") === "true"),
+    ).toBe(true);
+    expect(
+      requests.some(
+        (url) =>
+          url.searchParams.get("page") === "2" &&
+          url.searchParams.get("sent") === "true",
+      ),
+    ).toBe(true);
+    expect(
+      requests.some(
+        (url) =>
+          url.searchParams.get("page") === "2" &&
+          url.searchParams.get("received") === "true",
+      ),
     ).toBe(true);
   });
 
@@ -897,7 +1289,7 @@ describe("40C3 Messenger shell", () => {
     app.tokenStore = tokenStore;
     document.body.append(app);
 
-    await waitForText(app, "2 Messages loaded.");
+    await waitForText(app, "2 Messages synchronized.");
 
     const root = app.shadowRoot;
     expect(
@@ -984,7 +1376,7 @@ describe("40C3 Messenger shell", () => {
     app.tokenStore = tokenStore;
     document.body.append(app);
 
-    await waitForText(app, "2 Messages loaded.");
+    await waitForText(app, "2 Messages synchronized.");
 
     const root = app.shadowRoot;
     expect(
@@ -1593,20 +1985,6 @@ async function waitForText(
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   throw new Error(`Timed out waiting for "${text}".`);
-}
-
-async function waitForEnabledButton(
-  app: HTMLElement & { updateComplete: Promise<unknown> },
-  selector: string,
-): Promise<void> {
-  const deadline = Date.now() + 1_000;
-  while (Date.now() < deadline) {
-    await app.updateComplete;
-    const button = app.shadowRoot?.querySelector<HTMLButtonElement>(selector);
-    if (button && !button.disabled) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error(`Timed out waiting for enabled button "${selector}".`);
 }
 
 async function waitForMessageLoadingToFinish(
