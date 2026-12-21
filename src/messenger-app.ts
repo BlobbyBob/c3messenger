@@ -23,6 +23,7 @@ interface MessageLoadResult {
 }
 
 interface DirectConversation {
+  key: string;
   username: string | null;
   displayName: string;
   nickname: string;
@@ -44,6 +45,8 @@ export class MessengerApp extends LitElement {
     isSubmitting: { state: true },
     isSending: { state: true },
     sendStatus: { state: true },
+    activeConversationKey: { state: true },
+    readStatus: { state: true },
   };
 
   static styles = css`
@@ -196,6 +199,39 @@ export class MessengerApp extends LitElement {
       margin: 0;
     }
 
+    .conversation-open {
+      width: 100%;
+      padding: 0;
+      border: 0;
+      color: inherit;
+      background: transparent;
+      text-align: start;
+    }
+
+    .conversation-preview {
+      margin-block: 0.4rem 0;
+      color: #4a5967;
+      overflow-wrap: anywhere;
+    }
+
+    .unread-count {
+      display: inline-block;
+      margin-block-start: 0.5rem;
+      color: #14532d;
+      font-weight: 700;
+    }
+
+    .conversation-thread-header {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      margin-block: 1rem;
+    }
+
+    .conversation-thread-header h2 {
+      margin: 0;
+    }
+
     .conversation-messages {
       display: grid;
       gap: 0.75rem;
@@ -205,9 +241,19 @@ export class MessengerApp extends LitElement {
     }
 
     .conversation-messages li {
+      width: fit-content;
+      max-width: min(80%, 42rem);
       padding-block-start: 0.65rem;
+      padding-inline: 0.8rem;
       border-block-start: 1px solid #d9e0e6;
+      border-radius: 0.45rem;
+      background: #f1f5f8;
       overflow-wrap: anywhere;
+    }
+
+    .conversation-messages li.sent {
+      justify-self: end;
+      background: #e2f1e8;
     }
 
     .conversation-messages p {
@@ -254,6 +300,8 @@ export class MessengerApp extends LitElement {
   declare private isSubmitting: boolean;
   declare private isSending: boolean;
   declare private sendStatus: string;
+  declare private activeConversationKey: string | null;
+  declare private readStatus: string;
   private activeToken: string | null;
   private retryPage: number;
 
@@ -268,6 +316,8 @@ export class MessengerApp extends LitElement {
     this.isSubmitting = false;
     this.isSending = false;
     this.sendStatus = "";
+    this.activeConversationKey = null;
+    this.readStatus = "";
     this.activeToken = null;
     this.retryPage = 1;
   }
@@ -311,6 +361,10 @@ export class MessengerApp extends LitElement {
 
   protected render() {
     const conversations = this.getConversations();
+    const activeConversation =
+      conversations.find(
+        ({ key }) => key === this.activeConversationKey,
+      ) ?? null;
 
     return html`
       <a class="skip-link" href="#main-content">Skip to content</a>
@@ -327,55 +381,122 @@ export class MessengerApp extends LitElement {
             aria-labelledby="conversations-heading"
             aria-busy=${this.isLoadingMessages ? "true" : "false"}
           >
-            <h2 id="conversations-heading">Direct conversations</h2>
+            ${activeConversation
+              ? html`
+                  <div class="conversation-thread-header">
+                    <button
+                      type="button"
+                      aria-label="Back to conversations"
+                      @click=${this.handleCloseConversation}
+                    >
+                      Back
+                    </button>
+                    <h2 id="conversations-heading">
+                      ${activeConversation.nickname ||
+                      activeConversation.displayName}
+                    </h2>
+                  </div>
+                `
+              : html`<h2 id="conversations-heading">Direct conversations</h2>`}
             <p role="status" aria-live="polite" aria-atomic="true">
               ${this.messagesStatus}
             </p>
-            ${conversations.length > 0
+            ${activeConversation
               ? html`
                   <ul
-                    class="conversation-list"
-                    aria-label="Recent Direct conversations"
+                    class="conversation-messages"
+                    aria-label="Messages with ${activeConversation.displayName}"
                   >
-                    ${conversations.map(
-                      ({ username, displayName, nickname, messages }) => html`
-                        <li class="conversation">
-                          <h3>${nickname || displayName}</h3>
-                          <ul
-                            class="conversation-messages"
-                            aria-label="Messages with ${displayName}"
+                    ${[...activeConversation.messages]
+                      .reverse()
+                      .map(
+                        (message) => html`
+                          <li
+                            class=${message.direction === "sent"
+                              ? "sent"
+                              : "received"}
                           >
-                            ${messages.map(
-                              (message) => html`
-                                <li>
-                                  <p><strong>${message.subject}</strong></p>
-                                  <p>${message.body}</p>
-                                  <time datetime=${message.timestamp}
-                                    >${message.timestamp}</time
-                                  >
-                                </li>
-                              `,
-                            )}
-                          </ul>
-                          ${username
-                            ? html`
-                                <label class="nickname-field">
-                                  Nickname for ${username} (optional)
-                                  <input
-                                    aria-label="Nickname for ${username}"
-                                    data-peer=${username}
-                                    .value=${nickname}
-                                    @change=${this.handleNicknameChange}
-                                  />
-                                </label>
-                              `
-                            : ""}
-                        </li>
-                      `,
-                    )}
+                            <p><strong>${message.subject}</strong></p>
+                            <p>${message.body}</p>
+                            <time datetime=${message.timestamp}
+                              >${message.timestamp}</time
+                            >
+                          </li>
+                        `,
+                      )}
                   </ul>
+                  <p role="status" aria-live="polite" aria-atomic="true">
+                    ${this.readStatus}
+                  </p>
                 `
-              : ""}
+              : conversations.length > 0
+                ? html`
+                    <ul
+                      class="conversation-list"
+                      aria-label="Recent Direct conversations"
+                    >
+                      ${conversations.map(
+                        ({
+                          key,
+                          username,
+                          displayName,
+                          nickname,
+                          messages,
+                        }) => {
+                          const unreadCount = messages.filter(
+                            (message) =>
+                              message.direction === "received" &&
+                              message.read === false,
+                          ).length;
+                          const latestMessage = messages[0];
+
+                          return html`
+                            <li class="conversation">
+                              <h3>
+                                <button
+                                  type="button"
+                                  class="conversation-open"
+                                  aria-label="Open conversation with ${displayName}"
+                                  @click=${() =>
+                                    this.handleOpenConversation(key)}
+                                >
+                                  ${nickname || displayName}
+                                </button>
+                              </h3>
+                              ${latestMessage
+                                ? html`
+                                    <p class="conversation-preview">
+                                      ${latestMessage.body}
+                                    </p>
+                                  `
+                                : ""}
+                              ${unreadCount > 0
+                                ? html`
+                                    <span class="unread-count">
+                                      ${unreadCount} unread
+                                    </span>
+                                  `
+                                : ""}
+                              ${username
+                                ? html`
+                                    <label class="nickname-field">
+                                      Nickname for ${username} (optional)
+                                      <input
+                                        aria-label="Nickname for ${username}"
+                                        data-peer=${username}
+                                        .value=${nickname}
+                                        @change=${this.handleNicknameChange}
+                                      />
+                                    </label>
+                                  `
+                                : ""}
+                            </li>
+                          `;
+                        },
+                      )}
+                    </ul>
+                  `
+                : ""}
             <div class="message-actions">
               ${this.hasMoreMessages
                 ? html`
@@ -638,6 +759,71 @@ export class MessengerApp extends LitElement {
     void this.loadMessages(1);
   };
 
+  private readonly handleOpenConversation = async (key: string): Promise<void> => {
+    this.activeConversationKey = key;
+    this.readStatus = "";
+    await this.updateComplete;
+
+    const conversation = this.getConversations().find(
+      ({ key: conversationKey }) => conversationKey === key,
+    );
+    if (!conversation) return;
+
+    const messageIds = [
+      ...new Set(
+        conversation.messages
+          .filter(
+            (message) =>
+              message.direction === "received" &&
+              message.id !== null &&
+              message.read !== true,
+          )
+          .map((message) => message.id)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    if (messageIds.length === 0) return;
+    if (!this.activeToken || !this.messageClient) {
+      this.readStatus = "Connect to mark received Messages as read.";
+      return;
+    }
+
+    this.readStatus = "Marking received Messages as read…";
+    try {
+      const updatedCount = await this.messageClient.markMessagesRead(
+        this.activeToken,
+        messageIds,
+      );
+      const updatedIds = new Set(messageIds);
+      this.messageCache = {
+        ...this.messageCache,
+        messages: this.messageCache.messages.map((message) =>
+          message.id !== null && updatedIds.has(message.id)
+            ? { ...message, read: true }
+            : message,
+        ),
+      };
+
+      if (this.messageStore) {
+        try {
+          await this.messageStore.save(this.messageCache);
+        } catch (error) {
+          this.readStatus = `Messages marked as read, but the update could not be saved for offline use: ${errorMessage(error)}`;
+          return;
+        }
+      }
+
+      this.readStatus = `${updatedCount} Message${updatedCount === 1 ? "" : "s"} marked as read.`;
+    } catch (error) {
+      this.readStatus = errorMessage(error);
+    }
+  };
+
+  private readonly handleCloseConversation = (): void => {
+    this.activeConversationKey = null;
+    this.readStatus = "";
+  };
+
   private readonly handleNicknameChange = async (event: Event): Promise<void> => {
     const input = event.currentTarget as HTMLInputElement;
     const username = input.dataset.peer;
@@ -676,6 +862,7 @@ export class MessengerApp extends LitElement {
   }
 
   private getConversations(): Array<{
+    key: string;
     username: string | null;
     displayName: string;
     nickname: string;
@@ -688,11 +875,21 @@ export class MessengerApp extends LitElement {
     let unknownConversationIndex = 0;
 
     for (const message of messages) {
+      const direction =
+        message.direction ??
+        (username && message.sender?.username === username
+          ? "sent"
+          : username && message.recipient.username === username
+            ? "received"
+            : undefined);
+      const conversationMessage = direction
+        ? { ...message, direction }
+        : message;
       let peerUsername: string | null;
-      if (message.direction === "sent") {
-        peerUsername = message.recipient.username;
-      } else if (message.direction === "received") {
-        peerUsername = message.sender?.username ?? null;
+      if (direction === "sent") {
+        peerUsername = conversationMessage.recipient.username;
+      } else if (direction === "received") {
+        peerUsername = conversationMessage.sender?.username ?? null;
       } else if (username && message.sender?.username === username) {
         peerUsername = message.recipient.username;
       } else if (username && message.recipient.username === username) {
@@ -709,16 +906,17 @@ export class MessengerApp extends LitElement {
           : `peer:${peerUsername}`;
       const conversation = conversations.get(conversationKey);
       if (conversation) {
-        conversation.messages.push(message);
+        conversation.messages.push(conversationMessage);
       } else {
         conversations.set(conversationKey, {
+          key: conversationKey,
           username: peerUsername,
           displayName: peerUsername ?? "Unknown participant",
           nickname:
             peerUsername === null
               ? ""
               : this.messageCache.nicknames[peerUsername] ?? "",
-          messages: [message],
+          messages: [conversationMessage],
         });
       }
     }
@@ -734,6 +932,8 @@ export class MessengerApp extends LitElement {
       this.messageCache.username &&
       username !== this.messageCache.username
     ) {
+      this.activeConversationKey = null;
+      this.readStatus = "";
       this.messageCache = createEmptyMessageCache(username);
       if (this.messageStore) {
         await this.messageStore.save(this.messageCache);

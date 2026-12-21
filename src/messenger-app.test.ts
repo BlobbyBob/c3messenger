@@ -282,8 +282,14 @@ describe("40C3 Messenger shell", () => {
     ).toHaveLength(2);
     expect(
       Array.from(root?.querySelectorAll(`${conversationList} > li > h3`) ?? [])
-        .map((heading) => heading.textContent),
+        .map((heading) => heading.textContent?.trim()),
     ).toEqual(["lin", "mo"]);
+    root
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with lin"]',
+      )
+      ?.click();
+    await app.updateComplete;
     expect(
       root?.querySelectorAll('ul[aria-label="Messages with lin"] > li'),
     ).toHaveLength(24);
@@ -294,8 +300,7 @@ describe("40C3 Messenger shell", () => {
     );
     expect(loadOlder).not.toBeNull();
     loadOlder?.click();
-    await waitForText(app, "Zara preview");
-    expect(root?.textContent).toContain("Older page Lin preview");
+    await waitForText(app, "Older page Lin preview");
     expect(
       root?.querySelectorAll('ul[aria-label="Messages with lin"] > li'),
     ).toHaveLength(25);
@@ -325,9 +330,218 @@ describe("40C3 Messenger shell", () => {
             authorization === "Bearer participant-token",
         ),
     ).toBe(true);
+    root
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Back to conversations"]',
+      )
+      ?.click();
+    await waitForText(app, "Zara preview");
     expect(
       root?.querySelectorAll(`${conversationList} > li`),
     ).toHaveLength(3);
+  });
+
+  it("marks received Messages as read only after opening a Direct conversation", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const unreadReceivedId = "0f7d0b92-1660-4734-bdc2-af95b62001b9";
+    const readReceivedId = "b2b65f34-f90e-4d02-9d0d-a4b3b0fdd39d";
+    const sentMessageId = "8b5a1998-e310-4438-a9da-a270e422e520";
+    const markReadRequests: Array<{
+      authorization: string | null;
+      payload: unknown;
+    }> = [];
+    const messages = [
+      {
+        ...createMessage(
+          unreadReceivedId,
+          "lin",
+          "ada",
+          "2026-12-21T15:00:00Z",
+          "Unread",
+          "Unread Message preview",
+        ),
+        read: false,
+      },
+      {
+        ...createMessage(
+          readReceivedId,
+          "lin",
+          "ada",
+          "2026-12-21T14:55:00Z",
+          "Already read",
+          "Already-read Message",
+        ),
+        read: true,
+      },
+      createMessage(
+        sentMessageId,
+        "ada",
+        "lin",
+        "2026-12-21T14:50:00Z",
+        "Sent",
+        "Sent Message",
+      ),
+      {
+        ...createMessage(
+          "not-an-id",
+          "lin",
+          "ada",
+          "2026-12-21T14:45:00Z",
+          "Unavailable ID",
+          "Message without an ID",
+        ),
+        id: null,
+        read: false,
+      },
+    ];
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.pathname.endsWith("/messages/read/")) {
+          markReadRequests.push({
+            authorization: new Headers(init?.headers).get("Authorization"),
+            payload: JSON.parse(String(init?.body)),
+          });
+          return Response.json({ data: { updated_count: 1 } });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        return Response.json({
+          data: messages,
+          pagination: { page_size: 25, page: 1, total: messages.length },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Unread Message preview");
+    const root = app.shadowRoot;
+    const openConversation = root?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open conversation with lin"]',
+    );
+    expect(openConversation).not.toBeNull();
+    expect(markReadRequests).toHaveLength(0);
+    expect(root?.textContent).toContain("2 unread");
+    if (!openConversation) return;
+
+    openConversation.click();
+
+    await waitForText(app, "1 Message marked as read.");
+    expect(markReadRequests).toEqual([
+      {
+        authorization: "Bearer participant-token",
+        payload: { message_ids: [unreadReceivedId] },
+      },
+    ]);
+    expect(root?.querySelector("h2")?.textContent?.trim()).toBe("lin");
+
+    root
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Back to conversations"]',
+      )
+      ?.click();
+    await waitForText(app, "Direct conversations");
+    expect(root?.textContent).toContain("1 unread");
+  });
+
+  it("explains an unprocessable read request in the open conversation", async () => {
+    const databaseName = `40c3-messenger-app-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    let readRequestCount = 0;
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.pathname.endsWith("/messages/read/")) {
+          readRequestCount += 1;
+          return Response.json(
+            {
+              errors: [
+                {
+                  status: "error",
+                  code: "invalid_input",
+                  title: "Unprocessable Content",
+                  detail: "The Message IDs could not be processed.",
+                  source: null,
+                },
+              ],
+            },
+            { status: 422 },
+          );
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        return Response.json({
+          data: [
+            createMessage(
+              "0f7d0b92-1660-4734-bdc2-af95b62001b9",
+              "lin",
+              "ada",
+              "2026-12-21T15:00:00Z",
+              "Unread",
+              "Unread Message preview",
+            ),
+          ],
+          pagination: { page_size: 25, page: 1, total: 1 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Unread Message preview");
+    app.shadowRoot
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with lin"]',
+      )
+      ?.click();
+    await waitForText(
+      app,
+      "The selected Messages could not be marked as read. Check the Message IDs and try again.",
+    );
+
+    expect(readRequestCount).toBe(1);
+    app.shadowRoot
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Back to conversations"]',
+      )
+      ?.click();
+    await waitForText(app, "Direct conversations");
+    expect(app.shadowRoot?.textContent).toContain("1 unread");
   });
 
   it("uses sent and received API filters when the profile username is unavailable", async () => {
@@ -402,7 +616,7 @@ describe("40C3 Messenger shell", () => {
       app.shadowRoot?.querySelectorAll(
         'ul[aria-label="Recent Direct conversations"] > li > h3',
       ) ?? [],
-    ).map((heading) => heading.textContent);
+    ).map((heading) => heading.textContent?.trim());
     expect(conversationHeadings).toEqual(["lin", "mo"]);
     expect(
       requests.some((url) => url.searchParams.get("sent") === "true"),
@@ -441,6 +655,7 @@ describe("40C3 Messenger shell", () => {
               body: "First message body",
               sender: null,
               recipient: { username: "BlobbyBob" },
+              read: true,
             },
             {
               id: "message-two",
@@ -449,6 +664,7 @@ describe("40C3 Messenger shell", () => {
               body: "Second message body",
               sender: null,
               recipient: { username: "BlobbyBob" },
+              read: true,
             },
           ],
           pagination: { page_size: 25, page: 1, total: 2 },
@@ -466,20 +682,37 @@ describe("40C3 Messenger shell", () => {
 
     await waitForText(app, "2 Messages loaded.");
 
-    expect(app.shadowRoot?.textContent).toContain("First message body");
-    expect(app.shadowRoot?.textContent).toContain("Second message body");
+    const root = app.shadowRoot;
     expect(
       Array.from(
-        app.shadowRoot?.querySelectorAll(
+        root?.querySelectorAll(
           'ul[aria-label="Recent Direct conversations"] > li > h3',
         ) ?? [],
-      ).map((heading) => heading.textContent),
+      ).map((heading) => heading.textContent?.trim()),
     ).toEqual(["Unknown participant", "Unknown participant"]);
+    const unknownConversations = root?.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Open conversation with Unknown participant"]',
+    );
+    expect(unknownConversations).toHaveLength(2);
+    unknownConversations?.[0]?.click();
+    await app.updateComplete;
+    expect(root?.textContent).toContain("First message body");
     expect(
-      app.shadowRoot?.querySelectorAll(
-        'ul[aria-label="Messages with Unknown participant"]',
-      ),
-    ).toHaveLength(2);
+      root?.querySelectorAll('ul[aria-label="Messages with Unknown participant"]'),
+    ).toHaveLength(1);
+    root
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Back to conversations"]',
+      )
+      ?.click();
+    await app.updateComplete;
+    root
+      ?.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="Open conversation with Unknown participant"]',
+      )[1]
+      ?.click();
+    await app.updateComplete;
+    expect(root?.textContent).toContain("Second message body");
   });
 
   it("groups self-addressed messages under the signed-in participant", async () => {
@@ -536,21 +769,26 @@ describe("40C3 Messenger shell", () => {
 
     await waitForText(app, "2 Messages loaded.");
 
+    const root = app.shadowRoot;
     expect(
       Array.from(
-        app.shadowRoot?.querySelectorAll(
+        root?.querySelectorAll(
           'ul[aria-label="Recent Direct conversations"] > li > h3',
         ) ?? [],
-      ).map((heading) => heading.textContent),
+      ).map((heading) => heading.textContent?.trim()),
     ).toEqual(["BlobbyBob"]);
+    root
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with BlobbyBob"]',
+      )
+      ?.click();
+    await app.updateComplete;
     expect(
-      app.shadowRoot?.querySelectorAll(
+      root?.querySelectorAll(
         'ul[aria-label="Messages with BlobbyBob"] > li',
       ),
     ).toHaveLength(2);
-    expect(app.shadowRoot?.textContent).toContain(
-      "First self-addressed body",
-    );
+    expect(root?.textContent).toContain("First self-addressed body");
   });
 
   it("keeps conversations and local nicknames available offline", async () => {
@@ -634,7 +872,7 @@ describe("40C3 Messenger shell", () => {
     expect(
       offlineApp.shadowRoot?.querySelector(
         'ul[aria-label="Recent Direct conversations"] > li > h3',
-      )?.textContent,
+      )?.textContent?.trim(),
     ).toBe("Lin contact");
   });
 
@@ -871,7 +1109,7 @@ describe("40C3 Messenger shell", () => {
     expect(
       root?.querySelector(
         'ul[aria-label="Recent Direct conversations"] > li > h3',
-      )?.textContent,
+      )?.textContent?.trim(),
     ).toBe("lin");
     expect(root?.textContent).toContain("Hello Lin");
     expect(
@@ -887,7 +1125,7 @@ describe("40C3 Messenger shell", () => {
     expect(
       reloadedApp.shadowRoot?.querySelector(
         'ul[aria-label="Recent Direct conversations"] > li > h3',
-      )?.textContent,
+      )?.textContent?.trim(),
     ).toBe("lin");
   });
 
@@ -1099,7 +1337,7 @@ describe("40C3 Messenger shell", () => {
     expect(
       root?.querySelector(
         'ul[aria-label="Recent Direct conversations"] > li > h3',
-      )?.textContent,
+      )?.textContent?.trim(),
     ).toBe("lin");
   });
 });

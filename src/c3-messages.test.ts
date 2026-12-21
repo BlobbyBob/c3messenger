@@ -174,4 +174,75 @@ describe("C3 messages", () => {
       });
     }
   });
+
+  it("marks Messages as read through the documented endpoint", async () => {
+    let requestedUrl: URL | undefined;
+    let requestInit: RequestInit | undefined;
+    const client = createC3MessageClient(
+      createC3Transport({
+        baseUrl: "https://api.c3.test/",
+        fetchImpl: async (input, init) => {
+          requestedUrl = requestUrlFromInput(input);
+          requestInit = init;
+          return Response.json({ data: { updated_count: 2 } });
+        },
+      }),
+    );
+
+    await expect(
+      client.markMessagesRead("participant-token", [
+        "0f7d0b92-1660-4734-bdc2-af95b62001b9",
+        "b2b65f34-f90e-4d02-9d0d-a4b3b0fdd39d",
+      ]),
+    ).resolves.toBe(2);
+
+    expect(requestedUrl?.pathname).toBe("/congress/2026/messages/read/");
+    expect(requestInit?.method).toBe("PATCH");
+    expect(new Headers(requestInit?.headers).get("Authorization")).toBe(
+      "Bearer participant-token",
+    );
+    expect(new Headers(requestInit?.headers).get("Content-Type")).toBe(
+      "application/json",
+    );
+    expect(JSON.parse(String(requestInit?.body))).toEqual({
+      message_ids: [
+        "0f7d0b92-1660-4734-bdc2-af95b62001b9",
+        "b2b65f34-f90e-4d02-9d0d-a4b3b0fdd39d",
+      ],
+    });
+  });
+
+  it("explains an unprocessable read request", async () => {
+    const client = createC3MessageClient(
+      createC3Transport({
+        baseUrl: "https://api.c3.test/",
+        fetchImpl: async () =>
+          Response.json(
+            {
+              errors: [
+                {
+                  status: "error",
+                  code: "invalid_input",
+                  title: "Unprocessable Content",
+                  detail: "The Message IDs could not be processed.",
+                  source: null,
+                },
+              ],
+            },
+            { status: 422 },
+          ),
+      }),
+    );
+
+    await expect(
+      client.markMessagesRead("participant-token", [
+        "0f7d0b92-1660-4734-bdc2-af95b62001b9",
+      ]),
+    ).rejects.toMatchObject({
+      name: "C3ApiError",
+      message:
+        "The selected Messages could not be marked as read. Check the Message IDs and try again.",
+      status: 422,
+    });
+  });
 });

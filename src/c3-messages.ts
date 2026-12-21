@@ -2,6 +2,7 @@ import { C3ApiError } from "./c3-auth";
 import type { C3Transport } from "./c3-transport";
 
 const messagesPath = "/congress/2026/messages/";
+const readMessagesPath = `${messagesPath}read/`;
 const defaultPageSize = 25;
 
 export interface C3MessageUser {
@@ -15,6 +16,7 @@ export interface C3Message {
   body: string;
   sender: C3MessageUser | null;
   recipient: C3MessageUser;
+  read?: boolean | null;
 }
 
 export interface C3MessagePage {
@@ -43,6 +45,7 @@ export interface C3MessageClient {
     recipientUsername: string,
     body: string,
   ): Promise<C3Message>;
+  markMessagesRead(token: string, messageIds: string[]): Promise<number>;
 }
 
 export function createC3MessageClient(
@@ -121,6 +124,46 @@ export function createC3MessageClient(
         responseBody.data,
         "The message send response was invalid.",
       );
+    },
+
+    async markMessagesRead(token, messageIds) {
+      if (messageIds.length === 0) {
+        throw new RangeError("At least one Message ID is required.");
+      }
+
+      const response = await transport.request(readMessagesPath, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ message_ids: messageIds }),
+      });
+
+      if (!response.ok) {
+        const message =
+          response.status === 422
+            ? "The selected Messages could not be marked as read. Check the Message IDs and try again."
+            : `Messages could not be marked as read (HTTP ${response.status}).`;
+        throw new C3ApiError(message, response.status);
+      }
+
+      let responseBody: unknown;
+      try {
+        responseBody = await response.json();
+      } catch {
+        throw new C3ApiError("The read update response was invalid.");
+      }
+
+      const updatedCount =
+        isRecord(responseBody) && isRecord(responseBody.data)
+          ? responseBody.data.updated_count
+          : undefined;
+      if (typeof updatedCount !== "number" || !Number.isInteger(updatedCount)) {
+        throw new C3ApiError("The read update response was invalid.");
+      }
+
+      return updatedCount;
     },
   };
 }
@@ -217,6 +260,7 @@ function parseMessage(
     body: value.body,
     sender: value.sender,
     recipient: value.recipient,
+    ...(value.read === undefined ? {} : { read: value.read }),
   };
 }
 
@@ -238,7 +282,10 @@ function isMessageContent(
     typeof value.subject === "string" &&
     typeof value.body === "string" &&
     (value.sender === null || isMessageUser(value.sender)) &&
-    isMessageUser(value.recipient)
+    isMessageUser(value.recipient) &&
+    (value.read === undefined ||
+      value.read === null ||
+      typeof value.read === "boolean")
   );
 }
 
