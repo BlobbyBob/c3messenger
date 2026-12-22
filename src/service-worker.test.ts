@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { createC3MessageClient } from "./c3-messages";
-import { createC3Transport } from "./c3-transport";
-import { messageSyncTag } from "./message-sync";
-import { createBrowserOutboxStore } from "./outbox-store";
-import { requestUrlFromInput } from "./test-helpers";
+import { createC3MessageClient } from "./c3/c3-messages";
+import { createC3Transport } from "./c3/c3-transport";
+import { messageSyncTag } from "./messaging/message-sync";
+import { createBrowserOutboxStore } from "./storage/outbox-store";
+import { requestUrlFromInput } from "./test-support/test-helpers";
 import {
   installClientFetchedNotificationHandler,
   installPwaWorkerActivationHandler,
@@ -12,10 +12,10 @@ import {
   installUpdateMessageHandler,
   type NotificationWindowClient,
 } from "./service-worker";
-import { createBrowserTokenStore } from "./token-store";
+import { createBrowserTokenStore } from "./storage/token-store";
 import {
   createBrowserPushNotificationPreferencesStore,
-} from "./push-notification-preferences";
+} from "./storage/push-notification-preferences";
 
 describe("Message service worker", () => {
   it("claims open pages when a service worker activates", async () => {

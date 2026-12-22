@@ -1,6 +1,6 @@
-import { C3ApiError } from "./c3-auth";
-import type { C3Message, C3MessageClient } from "./c3-messages";
-import type { MessageOutbox, OutboxMessage } from "./outbox-store";
+import { C3ApiError } from "../c3/c3-auth";
+import type { C3Message, C3MessageClient } from "../c3/c3-messages";
+import type { MessageOutbox, OutboxMessage } from "../storage/outbox-store";
 
 export interface OutboxDeliveryResult {
   id: string;

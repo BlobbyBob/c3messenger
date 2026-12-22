@@ -1,20 +1,22 @@
-import "./styles.css";
-import { createC3Authenticator } from "./c3-auth";
-import { createC3MessageClient } from "./c3-messages";
-import { createC3Transport } from "./c3-transport";
-import { createBrowserMessageStore } from "./message-store";
-import { createBrowserOutboxStore } from "./outbox-store";
-import { createBrowserDraftStore } from "./draft-store";
-import { MessengerApp } from "./messenger-app";
-import { createBrowserTokenStore } from "./token-store";
-import { createBrowserPushNotificationPreferencesStore } from "./push-notification-preferences";
+import "./app/styles.css";
+import { createC3Authenticator } from "./c3/c3-auth";
+import { createC3MessageClient } from "./c3/c3-messages";
+import { createC3Transport } from "./c3/c3-transport";
+import { createBrowserMessageStore } from "./storage/message-store";
+import { createBrowserOutboxStore } from "./storage/outbox-store";
+import { createBrowserDraftStore } from "./storage/draft-store";
+import { MessengerApp } from "./app/messenger-app";
+import { createBrowserTokenStore } from "./storage/token-store";
+import {
+  createBrowserPushNotificationPreferencesStore,
+} from "./storage/push-notification-preferences";
 import { isRecord } from "./guards";
 import {
   createBrowserPushAccessApi,
   createBrowserPushAccessClient,
   createBrowserPushConsentStore,
-} from "./push-access";
-import { createPwaLifecycle, detectPwaCapabilities } from "./pwa";
+} from "./notifications/push-access";
+import { createPwaLifecycle, detectPwaCapabilities } from "./pwa/pwa";
 
 const app = document.querySelector("messenger-app");
 if (!(app instanceof MessengerApp)) {

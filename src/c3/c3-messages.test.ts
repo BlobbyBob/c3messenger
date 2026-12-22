@@ -5,7 +5,7 @@ import { createC3Transport } from "./c3-transport";
 import {
   requestUrlFromInput,
   unprocessableMessageReadResponse,
-} from "./test-helpers";
+} from "../test-support/test-helpers";
 
 describe("C3 messages", () => {
   it("requests only unread received Messages in the requested batch size", async () => {

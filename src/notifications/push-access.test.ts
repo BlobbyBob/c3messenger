@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import "./messenger-app";
+import "../app/messenger-app";
 import {
   createBrowserPushAccessApi,
   createBrowserPushAccessClient,
   createBrowserPushConsentStore,
 } from "./push-access";
-import { createBrowserTokenStore } from "./token-store";
+import { createBrowserTokenStore } from "../storage/token-store";
 
 describe("push access settings", () => {
   afterEach(() => {

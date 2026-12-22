@@ -1,6 +1,6 @@
 import { openObjectStoreDatabase } from "./indexed-db";
-import type { C3AuthResult } from "./c3-auth";
-import { isRecord } from "./guards";
+import type { C3AuthResult } from "../c3/c3-auth";
+import { isRecord } from "../guards";
 
 const databaseVersion = 1;
 const objectStoreName = "credentials";

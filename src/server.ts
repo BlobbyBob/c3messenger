@@ -4,15 +4,15 @@ import { fileURLToPath } from "node:url";
 import { Database } from "bun:sqlite";
 import * as webpush from "web-push";
 import homepage from "../index.html";
-import { createC3Transport } from "./c3-transport";
-import { createC3MessageClient } from "./c3-messages";
+import { createC3Transport } from "./c3/c3-transport";
+import { createC3MessageClient } from "./c3/c3-messages";
 import {
   createC3PushTokenVerifier,
   createPushAccessStore,
   createPushRelayApi,
   parsePushTokenEncryptionKey,
-} from "./push-relay";
-import { createPushRelayWorker } from "./push-relay-worker";
+} from "./relay/push-relay";
+import { createPushRelayWorker } from "./relay/push-relay-worker";
 
 const serviceWorkerResponse = await createServiceWorkerResponse();
 const pushRelayApi = await createPushRelayApiFromEnvironment();

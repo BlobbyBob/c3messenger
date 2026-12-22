@@ -3,8 +3,8 @@ import { describe, expect, it } from "bun:test";
 import {
   createC3MessageClient,
   type C3Message,
-} from "./c3-messages";
-import { createC3Transport } from "./c3-transport";
+} from "../c3/c3-messages";
+import { createC3Transport } from "../c3/c3-transport";
 import {
   createPushAccessStore,
   createPushRelayApi,

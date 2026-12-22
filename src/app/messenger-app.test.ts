@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { createC3Authenticator } from "./c3-auth";
-import { createC3MessageClient } from "./c3-messages";
-import { createC3Transport } from "./c3-transport";
+import { createC3Authenticator } from "../c3/c3-auth";
+import { createC3MessageClient } from "../c3/c3-messages";
+import { createC3Transport } from "../c3/c3-transport";
 import "./messenger-app";
 import {
   emptyMessageListResponse,
   forbiddenMessageResponse,
   requestUrlFromInput,
   unprocessableMessageReadResponse,
-} from "./test-helpers";
-import { createBrowserMessageStore } from "./message-store";
-import { createBrowserOutboxStore } from "./outbox-store";
-import { createBrowserDraftStore } from "./draft-store";
-import { createBrowserTokenStore } from "./token-store";
+} from "../test-support/test-helpers";
+import { createBrowserMessageStore } from "../storage/message-store";
+import { createBrowserOutboxStore } from "../storage/outbox-store";
+import { createBrowserDraftStore } from "../storage/draft-store";
+import { createBrowserTokenStore } from "../storage/token-store";
 import {
   createBrowserPushNotificationPreferencesStore,
-} from "./push-notification-preferences";
+} from "../storage/push-notification-preferences";
 
 describe("40C3 Messenger shell", () => {
   afterEach(() => {

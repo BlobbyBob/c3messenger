@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { createC3MessageClient } from "./c3-messages";
-import { createC3Transport } from "./c3-transport";
+import { createC3MessageClient } from "../c3/c3-messages";
+import { createC3Transport } from "../c3/c3-transport";
 import { deliverQueuedMessages } from "./message-delivery";
-import { createBrowserOutboxStore } from "./outbox-store";
+import { createBrowserOutboxStore } from "../storage/outbox-store";
 
 describe("queued Message delivery", () => {
   it("does not retry a rate-limited Message before Retry-After", async () => {

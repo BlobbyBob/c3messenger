@@ -1,5 +1,5 @@
 import { openObjectStoreDatabase } from "./indexed-db";
-import { isRecord } from "./guards";
+import { isRecord } from "../guards";
 
 const databaseVersion = 1;
 const objectStoreName = "notification-preferences";

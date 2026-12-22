@@ -1,5 +1,5 @@
 import type { C3Transport } from "./c3-transport";
-import { isRecord } from "./guards";
+import { isRecord } from "../guards";
 
 const introspectionPath = "/congress/2026/auth/me/";
 const messagesPath = "/congress/2026/messages/";

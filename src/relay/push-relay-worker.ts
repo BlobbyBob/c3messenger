@@ -1,10 +1,10 @@
-import type { C3Message, C3MessageClient } from "./c3-messages";
+import type { C3Message, C3MessageClient } from "../c3/c3-messages";
 import type {
   PushAccessStore,
   PushPollTarget,
   PushSubscriptionData,
 } from "./push-relay";
-import { newMessagesPushPayload } from "./push-notification";
+import { newMessagesPushPayload } from "../notifications/push-notification";
 
 const emptyBaselineCursor = "baseline:empty";
 const defaultPollIntervalMs = 150_000;

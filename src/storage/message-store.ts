@@ -2,9 +2,9 @@ import {
   isC3Message,
   type C3Message,
   type C3MessageDirection,
-} from "./c3-messages";
+} from "../c3/c3-messages";
 import { openObjectStoreDatabase } from "./indexed-db";
-import { isRecord } from "./guards";
+import { isRecord } from "../guards";
 
 const databaseVersion = 1;
 const objectStoreName = "message-cache";

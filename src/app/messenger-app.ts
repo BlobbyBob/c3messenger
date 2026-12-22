@@ -3,35 +3,35 @@ import {
   C3ApiError,
   type C3AuthResult,
   type C3Authenticator,
-} from "./c3-auth";
+} from "../c3/c3-auth";
 import {
   messageSubject,
   type C3Message,
   type C3MessageClient,
-} from "./c3-messages";
-import { deliverQueuedMessages } from "./message-delivery";
-import type { DraftStore, MessageDraft } from "./draft-store";
-import { registerBackgroundMessageSync } from "./message-sync";
+} from "../c3/c3-messages";
+import { deliverQueuedMessages } from "../messaging/message-delivery";
+import type { DraftStore, MessageDraft } from "../storage/draft-store";
+import { registerBackgroundMessageSync } from "../messaging/message-sync";
 import {
   createEmptyMessageCache,
   type CachedMessage,
   type MessageCache,
   type MessageStore,
-} from "./message-store";
+} from "../storage/message-store";
 import {
   type MessageOutbox,
   type OutboxMessage,
   type OutboxMessageStatus,
-} from "./outbox-store";
-import type { PushNotificationPreferencesStore } from "./push-notification-preferences";
-import { establishNotificationPreviewBaseline } from "./push-notification-preview";
-import { isRecord } from "./guards";
+} from "../storage/outbox-store";
+import type { PushNotificationPreferencesStore } from "../storage/push-notification-preferences";
+import { establishNotificationPreviewBaseline } from "../notifications/push-notification-preview";
+import { isRecord } from "../guards";
 import type {
   PushAccessClient,
   PushAccessState,
-} from "./push-access";
-import type { PwaCapabilities } from "./pwa";
-import type { TokenStore } from "./token-store";
+} from "../notifications/push-access";
+import type { PwaCapabilities } from "../pwa/pwa";
+import type { TokenStore } from "../storage/token-store";
 
 interface MessageLoadResult {
   data: CachedMessage[];

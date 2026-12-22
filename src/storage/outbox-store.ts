@@ -1,5 +1,5 @@
-import { isC3Message, type C3Message } from "./c3-messages";
-import { isRecord } from "./guards";
+import { isC3Message, type C3Message } from "../c3/c3-messages";
+import { isRecord } from "../guards";
 import { openObjectStoreDatabase } from "./indexed-db";
 
 const databaseVersion = 1;

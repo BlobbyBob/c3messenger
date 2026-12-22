@@ -1,29 +1,29 @@
-import { createC3Authenticator } from "./c3-auth";
+import { createC3Authenticator } from "./c3/c3-auth";
 import {
   createC3MessageClient,
   type C3Message,
-} from "./c3-messages";
-import { createC3Transport } from "./c3-transport";
-import { deliverQueuedMessages } from "./message-delivery";
-import { installMessageSyncHandler } from "./message-sync";
-import { createBrowserOutboxStore, type MessageOutbox } from "./outbox-store";
-import { createBrowserTokenStore, type TokenStore } from "./token-store";
+} from "./c3/c3-messages";
+import { createC3Transport } from "./c3/c3-transport";
+import { deliverQueuedMessages } from "./messaging/message-delivery";
+import { installMessageSyncHandler } from "./messaging/message-sync";
+import { createBrowserOutboxStore, type MessageOutbox } from "./storage/outbox-store";
+import { createBrowserTokenStore, type TokenStore } from "./storage/token-store";
 import {
   createBrowserPushNotificationPreferencesStore,
   type MessageNotificationCursor,
   type PushNotificationPreferencesStore,
-} from "./push-notification-preferences";
+} from "./storage/push-notification-preferences";
 import {
   createMessageNotificationCursor,
   listUnreadReceivedMessages,
-} from "./push-notification-preview";
+} from "./notifications/push-notification-preview";
 import { isRecord } from "./guards";
 import {
   newMessagesNotificationBody,
   newMessagesNotificationTag,
   newMessagesNotificationTitle,
   newMessagesPushPayload,
-} from "./push-notification";
+} from "./notifications/push-notification";
 
 export interface OutboxWorkerDependencies {
   outbox: MessageOutbox;

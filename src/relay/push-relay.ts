@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
-import type { C3Transport } from "./c3-transport";
-import { isRecord } from "./guards";
-import type { PushRelayState } from "./push-access";
+import type { C3Transport } from "../c3/c3-transport";
+import { isRecord } from "../guards";
+import type { PushRelayState } from "../notifications/push-access";
 
 const accessPath = "/api/push-access";
 const configPath = "/api/push-config";

@@ -1,4 +1,4 @@
-import { isRecord } from "./guards";
+import { isRecord } from "../guards";
 import { openObjectStoreDatabase } from "./indexed-db";
 
 const databaseVersion = 1;

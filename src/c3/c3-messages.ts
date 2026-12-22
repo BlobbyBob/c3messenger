@@ -1,6 +1,6 @@
 import { C3ApiError } from "./c3-auth";
 import type { C3Transport } from "./c3-transport";
-import { isRecord } from "./guards";
+import { isRecord } from "../guards";
 
 const messagesPath = "/congress/2026/messages/";
 const readMessagesPath = `${messagesPath}read/`;

@@ -1,11 +1,11 @@
 import {
   type C3Message,
   type C3MessageClient,
-} from "./c3-messages";
+} from "../c3/c3-messages";
 import {
   type MessageNotificationCursor,
   type PushNotificationPreferencesStore,
-} from "./push-notification-preferences";
+} from "../storage/push-notification-preferences";
 
 const notificationPageSize = 100;
 

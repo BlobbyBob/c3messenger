@@ -5,7 +5,7 @@ import {
   emptyMessageListResponse,
   forbiddenMessageResponse,
   requestUrlFromInput,
-} from "./test-helpers";
+} from "../test-support/test-helpers";
 
 describe("C3 authentication", () => {
   it("validates a token and reports message and send access", async () => {
