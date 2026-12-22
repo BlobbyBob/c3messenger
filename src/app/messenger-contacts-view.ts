@@ -83,6 +83,7 @@ export class MessengerContactsView extends LitElement {
           id="contact-search"
           type="search"
           aria-label="Search Contacts"
+          placeholder="Search Contacts"
           .value=${this.contactSearch}
           @input=${(event: Event) =>
             this.emit(
@@ -170,6 +171,13 @@ export class MessengerContactsView extends LitElement {
                                       </time>
                                     `
                                   : html`<span class="conversation-time"></span>`}
+                                <span
+                                  class="unread-indicator"
+                                  aria-label="${unreadCount} unread message${unreadCount === 1 ? "" : "s"}"
+                                  ?hidden=${unreadCount === 0}
+                                >
+                                  ${messengerIcon("star")}
+                                </span>
                                 ${deliveryStatus && deliveryIcon
                                   ? html`
                                       <span
@@ -184,13 +192,6 @@ export class MessengerContactsView extends LitElement {
                                       </span>
                                     `
                                   : ""}
-                              </span>
-                              <span
-                                class="unread-indicator"
-                                aria-label="${unreadCount} unread message${unreadCount === 1 ? "" : "s"}"
-                                ?hidden=${unreadCount === 0}
-                              >
-                                ${messengerIcon("star")}
                               </span>
                             </span>
                           </button>

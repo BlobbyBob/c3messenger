@@ -7,6 +7,7 @@ import { createBrowserOutboxStore } from "./storage/outbox-store";
 import { createBrowserDraftStore } from "./storage/draft-store";
 import { MessengerApp } from "./app/messenger-app";
 import { createBrowserTokenStore } from "./storage/token-store";
+import { createBrowserThemePreferenceStore } from "./storage/theme-preference";
 import {
   createBrowserPushNotificationPreferencesStore,
 } from "./storage/push-notification-preferences";
@@ -32,6 +33,9 @@ app.messageStore = createBrowserMessageStore();
 app.outboxStore = createBrowserOutboxStore();
 app.draftStore = createBrowserDraftStore();
 app.tokenStore = createBrowserTokenStore();
+app.themePreferenceStore = createBrowserThemePreferenceStore({
+  storage: window.localStorage,
+});
 app.notificationPreferencesStore =
   createBrowserPushNotificationPreferencesStore();
 

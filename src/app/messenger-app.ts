@@ -28,6 +28,10 @@ import type {
 } from "../notifications/push-access";
 import type { PwaCapabilities } from "../pwa/pwa";
 import type { TokenStore } from "../storage/token-store";
+import type {
+  ThemePreference,
+  ThemePreferenceStore,
+} from "../storage/theme-preference";
 import {
   getConversations as groupConversations,
   errorMessage,
@@ -78,6 +82,8 @@ export class MessengerApp extends LitElement {
     pushAccessClient: { attribute: false },
     tokenStore: { attribute: false },
     notificationPreferencesStore: { attribute: false },
+    themePreferenceStore: { attribute: false },
+    themePreference: { state: true },
     pwaStatus: { state: true },
     pwaUpdateAvailable: { state: true },
     pwaUpdateApplying: { state: true },
@@ -128,6 +134,8 @@ export class MessengerApp extends LitElement {
   declare notificationPreferencesStore:
     | PushNotificationPreferencesStore
     | undefined;
+  declare themePreferenceStore: ThemePreferenceStore | undefined;
+  declare private themePreference: ThemePreference;
   declare pwaStatus: string;
   declare pwaUpdateAvailable: boolean;
   declare private pwaUpdateApplying: boolean;
@@ -175,6 +183,7 @@ export class MessengerApp extends LitElement {
   private toastSequence: number;
   private toastTimers: Map<number, number>;
   private hasNotifiedPwaUpdate: boolean;
+  private systemThemeQuery: MediaQueryList | null;
 
   constructor() {
     super();
@@ -239,10 +248,23 @@ export class MessengerApp extends LitElement {
     this.toastSequence = 0;
     this.toastTimers = new Map();
     this.hasNotifiedPwaUpdate = false;
+    this.themePreference = "system";
+    this.themePreferenceStore = undefined;
+    this.systemThemeQuery = null;
   }
 
   connectedCallback(): void {
     super.connectedCallback();
+    if (typeof window.matchMedia === "function") {
+      this.systemThemeQuery = window.matchMedia(
+        "(prefers-color-scheme: dark)",
+      );
+      this.systemThemeQuery.addEventListener(
+        "change",
+        this.handleSystemThemeChange,
+      );
+    }
+    this.applyThemePreference(this.themePreference);
     window.addEventListener("popstate", this.handlePopState);
     window.addEventListener("online", this.handleResume);
     window.addEventListener("pageshow", this.handleResume);
@@ -251,6 +273,11 @@ export class MessengerApp extends LitElement {
   }
 
   disconnectedCallback(): void {
+    this.systemThemeQuery?.removeEventListener(
+      "change",
+      this.handleSystemThemeChange,
+    );
+    this.systemThemeQuery = null;
     window.removeEventListener("popstate", this.handlePopState);
     window.removeEventListener("online", this.handleResume);
     window.removeEventListener("pageshow", this.handleResume);
@@ -570,6 +597,19 @@ export class MessengerApp extends LitElement {
   protected async firstUpdated(): Promise<void> {
     this.initializeViewFromLocation();
 
+    if (this.themePreferenceStore) {
+      try {
+        this.themePreference =
+          this.themePreferenceStore.getPreference();
+      } catch (error) {
+        this.showToast(
+          `Color theme could not be loaded: ${errorMessage(error)}`,
+          "error",
+        );
+      }
+    }
+    this.applyThemePreference(this.themePreference);
+
     if (this.notificationPreferencesStore) {
       try {
         this.notificationPreviewsEnabled =
@@ -808,6 +848,10 @@ export class MessengerApp extends LitElement {
                   .pwaUpdateApplying=${this.pwaUpdateApplying}
                   .notificationPreferencesAvailable=${Boolean(this.notificationPreferencesStore)}
                   .notificationPreviewsEnabled=${this.notificationPreviewsEnabled}
+                  .themePreference=${this.themePreference}
+                  .themePreferenceAvailable=${Boolean(
+                    this.themePreferenceStore,
+                  )}
                   .canEnablePreviews=${Boolean(
                     this.activeToken &&
                     this.messageClient &&
@@ -823,6 +867,7 @@ export class MessengerApp extends LitElement {
                   @connect-token=${this.handleSubmit}
                   @apply-pwa-update=${this.handleApplyPwaUpdate}
                   @notification-previews-change=${this.handleNotificationPreviewsChange}
+                  @theme-preference-change=${this.handleThemePreferenceChange}
                   @enable-push-access=${this.handleEnablePush}
                   @check-push-access=${this.handleCheckPushAccess}
                   @disable-push-access=${this.handleDisablePush}
@@ -990,6 +1035,43 @@ export class MessengerApp extends LitElement {
       this.isSavingNotificationSettings = false;
     }
   };
+
+  private readonly handleThemePreferenceChange = (
+    event: CustomEvent<ThemePreference>,
+  ): void => {
+    if (this.isClearingData) return;
+    const preferenceStore = this.themePreferenceStore;
+    if (!preferenceStore) {
+      this.showToast("Color theme settings are unavailable.", "error");
+      return;
+    }
+
+    const previousPreference = this.themePreference;
+    this.themePreference = event.detail;
+    try {
+      preferenceStore.setPreference(event.detail);
+      this.applyThemePreference(event.detail);
+    } catch (error) {
+      this.themePreference = previousPreference;
+      this.showToast(
+        `Color theme could not be saved: ${errorMessage(error)}`,
+        "error",
+      );
+    }
+  };
+
+  private readonly handleSystemThemeChange = (): void => {
+    if (this.themePreference === "system") {
+      this.applyThemePreference(this.themePreference);
+    }
+  };
+
+  private applyThemePreference(preference: ThemePreference): void {
+    const isDark =
+      preference === "dark" ||
+      (preference === "system" && this.systemThemeQuery?.matches === true);
+    document.documentElement.dataset.theme = isDark ? "dark" : "light";
+  }
 
   private readonly handleEnablePush = async (): Promise<void> => {
     const token = this.activeToken;

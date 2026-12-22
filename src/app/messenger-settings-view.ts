@@ -7,6 +7,8 @@ import { renderMessengerAppUpdateSettings } from "./messenger-app-update-setting
 import { renderMessengerDataSettings } from "./messenger-data-settings";
 import { renderMessengerDebugSettings } from "./messenger-debug-settings";
 import { renderMessengerPushSettings } from "./messenger-push-settings";
+import { renderMessengerThemeSettings } from "./messenger-theme-settings";
+import type { ThemePreference } from "../storage/theme-preference";
 
 export class MessengerSettingsView extends LitElement {
   static properties = {
@@ -28,6 +30,8 @@ export class MessengerSettingsView extends LitElement {
     isInitializing: { type: Boolean },
     isLoadingMessages: { type: Boolean },
     isMarkingMessagesRead: { type: Boolean },
+    themePreference: { attribute: false },
+    themePreferenceAvailable: { type: Boolean },
   };
 
   declare authResult: C3AuthResult | null;
@@ -48,6 +52,8 @@ export class MessengerSettingsView extends LitElement {
   declare isInitializing: boolean;
   declare isLoadingMessages: boolean;
   declare isMarkingMessagesRead: boolean;
+  declare themePreference: ThemePreference;
+  declare themePreferenceAvailable: boolean;
 
   constructor() {
     super();
@@ -79,6 +85,8 @@ export class MessengerSettingsView extends LitElement {
     this.isInitializing = false;
     this.isLoadingMessages = false;
     this.isMarkingMessagesRead = false;
+    this.themePreference = "system";
+    this.themePreferenceAvailable = false;
   }
 
   protected createRenderRoot(): HTMLElement {
@@ -88,6 +96,7 @@ export class MessengerSettingsView extends LitElement {
   protected render() {
     return html`
       <div class="settings-grid">
+        ${renderMessengerThemeSettings(this, this)}
         ${renderMessengerAccountSettings(this, this)}
         ${renderMessengerAppUpdateSettings(this, this)}
         ${renderMessengerPushSettings(this, this)}

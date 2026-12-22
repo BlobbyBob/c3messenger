@@ -2,14 +2,6 @@ import { css } from "lit";
 
 export const messengerAppStyles = css`
     :host {
-      --40c3-ink: #031202;
-      --40c3-green: #75b54b;
-      --40c3-dark-green: #3b5831;
-      --40c3-pale: #dfeed5;
-      --40c3-border: #7eae83;
-      --40c3-white: #fff;
-      --40c3-warning: #f28931;
-      --40c3-error: #eb6f83;
       display: block;
       min-height: 100vh;
       color: var(--40c3-ink);
@@ -399,7 +391,7 @@ export const messengerAppStyles = css`
 
     button {
       justify-self: start;
-      color: var(--40c3-ink);
+      color: var(--40c3-on-green);
       background: var(--40c3-green);
       border-color: var(--40c3-dark-green);
       cursor: pointer;
@@ -523,7 +515,8 @@ export const messengerAppStyles = css`
 
     .conversation-time-and-delivery {
       display: flex;
-      align-items: center;
+      flex-direction: column;
+      align-items: end;
       gap: 0.25rem;
     }
 
@@ -543,7 +536,8 @@ export const messengerAppStyles = css`
     }
 
     .unread-indicator[hidden] {
-      display: none;
+      visibility: hidden;
+      height: 0.2rem;
     }
 
     .conversation-delivery {
@@ -552,6 +546,7 @@ export const messengerAppStyles = css`
       height: 0.84rem;
       color: var(--40c3-dark-green);
       place-items: center;
+      padding-right: 1rem;
     }
 
     .conversation-delivery .messenger-icon {
@@ -704,7 +699,7 @@ export const messengerAppStyles = css`
     .conversation-messages li.sent {
       justify-self: end;
       border-radius: 0;
-      color: var(--40c3-ink);
+      color: var(--40c3-on-green);
       background: var(--40c3-green);
     }
 
@@ -730,7 +725,7 @@ export const messengerAppStyles = css`
 
     .conversation-messages li.sent time,
     .conversation-messages li.sent .delivery-status {
-      color: var(--40c3-ink);
+      color: var(--40c3-on-green);
     }
 
     .conversation-messages .delivery-status {
@@ -843,6 +838,7 @@ export const messengerAppStyles = css`
       justify-self: initial;
       border: 1px solid var(--40c3-dark-green);
       border-radius: 0;
+      color: var(--40c3-on-green);
       background: var(--40c3-green);
     }
 
@@ -874,7 +870,7 @@ export const messengerAppStyles = css`
       place-items: center;
       border: 1px solid var(--40c3-dark-green);
       border-radius: 0;
-      color: var(--40c3-ink);
+      color: var(--40c3-on-green);
       background: var(--40c3-green);
       box-shadow: 0 0.25rem 0.85rem rgb(3 18 2 / 24%);
       font-size: 2rem;

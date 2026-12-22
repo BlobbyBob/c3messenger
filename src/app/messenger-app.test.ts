@@ -16,12 +16,71 @@ import { createBrowserTokenStore } from "../storage/token-store";
 import {
   createBrowserPushNotificationPreferencesStore,
 } from "../storage/push-notification-preferences";
+import { createBrowserThemePreferenceStore } from "../storage/theme-preference";
 
 describe("40C3 Messenger shell", () => {
   afterEach(() => {
     document.body.replaceChildren();
+    window.localStorage.clear();
+    document.documentElement.removeAttribute("data-theme");
     window.history.replaceState({}, "", "/");
     setNavigatorOnline(true);
+  });
+
+  it("lets a participant choose a color theme and restores the latest choice after reloads", async () => {
+    const themePreferenceStore = createBrowserThemePreferenceStore({
+      storage: window.localStorage,
+    });
+    const createApp = () => {
+      const app = document.createElement("messenger-app");
+      app.themePreferenceStore = themePreferenceStore;
+      return app;
+    };
+    const app = createApp();
+    document.body.append(app);
+
+    await showView(app, "Settings");
+    const themeSelect = await waitForSelector<HTMLSelectElement>(
+      app,
+      'select[aria-label="Color theme"]',
+    );
+    expect(themeSelect.value).toBe("system");
+    expect(Array.from(themeSelect.options, (option) => option.value)).toEqual([
+      "system",
+      "light",
+      "dark",
+    ]);
+
+    themeSelect.value = "dark";
+    themeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForSelectValue(app, 'select[aria-label="Color theme"]', "dark");
+    app.remove();
+
+    const reloadedApp = createApp();
+    document.body.append(reloadedApp);
+    await showView(reloadedApp, "Settings");
+    const reloadedSelect = await waitForSelectValue(
+      reloadedApp,
+      'select[aria-label="Color theme"]',
+      "dark",
+    );
+    reloadedSelect.value = "light";
+    reloadedSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForSelectValue(
+      reloadedApp,
+      'select[aria-label="Color theme"]',
+      "light",
+    );
+    reloadedApp.remove();
+
+    const updatedApp = createApp();
+    document.body.append(updatedApp);
+    await showView(updatedApp, "Settings");
+    await waitForSelectValue(
+      updatedApp,
+      'select[aria-label="Color theme"]',
+      "light",
+    );
   });
 
   it("offers a safe reload when an app update is ready", async () => {
@@ -4104,6 +4163,22 @@ async function waitForSelector<T extends Element>(
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   throw new Error(`Timed out waiting for selector "${selector}".`);
+}
+
+async function waitForSelectValue(
+  app: TestMessengerApp,
+  selector: string,
+  expected: string,
+): Promise<HTMLSelectElement> {
+  const deadline = Date.now() + 1_000;
+  while (Date.now() < deadline) {
+    await app.updateComplete;
+    const select =
+      app.shadowRoot?.querySelector<HTMLSelectElement>(selector) ?? null;
+    if (select?.value === expected) return select;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`Timed out waiting for select value "${expected}".`);
 }
 
 async function waitForCheckboxState(

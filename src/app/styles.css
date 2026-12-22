@@ -38,10 +38,31 @@
 }
 
 :root {
+  --40c3-ink: #031202;
+  --40c3-green: #75b54b;
+  --40c3-on-green: #031202;
+  --40c3-dark-green: #3b5831;
+  --40c3-pale: #dfeed5;
+  --40c3-border: #7eae83;
+  --40c3-white: #fff;
+  --40c3-warning: #f28931;
+  --40c3-error: #eb6f83;
   color-scheme: light;
   font-family: "Hack", monospace;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+}
+
+:root[data-theme="dark"] {
+  --40c3-ink: #eff5ec;
+  --40c3-green: #9acb76;
+  --40c3-dark-green: #91b87a;
+  --40c3-pale: #252e22;
+  --40c3-border: #607b56;
+  --40c3-white: #121712;
+  --40c3-warning: #f8ad56;
+  --40c3-error: #f38b9b;
+  color-scheme: dark;
 }
 
 * {
@@ -53,12 +74,12 @@ body {
   min-width: 20rem;
   min-height: 100%;
   margin: 0;
-  color: #031202;
-  background: #fff;
+  color: var(--40c3-ink);
+  background: var(--40c3-white);
 }
 
 messenger-app {
   display: block;
   min-height: 100vh;
-  color: #031202;
+  color: var(--40c3-ink);
 }

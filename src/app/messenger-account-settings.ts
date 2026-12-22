@@ -28,7 +28,7 @@ export function renderMessengerAccountSettings(
         }}
       >
         <label for="api-token">40C3 Bearer token</label>
-        <small>(needs scopes <span>profile,messages</span>)</small>
+        <small>(needs scopes <span>openid,profile,messages</span>)</small>
         <input
           id="api-token"
           name="token"
