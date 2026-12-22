@@ -68,7 +68,7 @@ describe("push access settings", () => {
 
     await showSettings(app);
     await waitForText(app, "Signed in as ada");
-    await waitForText(app, "Push access has not been checked on this device.");
+    await waitForText(app, "Push notifications");
     const settings = app.shadowRoot?.querySelector("#push-settings");
     const disclosure =
       settings?.textContent?.replace(/\s+/g, " ").toLowerCase() ?? "";
@@ -218,7 +218,7 @@ describe("push access settings", () => {
     tokenInput.value = "new-token";
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
 
-    await waitForText(app, "Token validated and saved.");
+    await waitForStoredToken(tokenStore, "new-token");
     expect(replacements).toEqual([["old-token", "new-token"]]);
     await expect(tokenStore.getToken()).resolves.toBe("new-token");
   });
@@ -332,7 +332,7 @@ describe("push access settings", () => {
 
     await showSettings(app);
     await waitForText(app, "Signed in as ada");
-    await waitForText(app, "Push access has not been checked on this device.");
+    await waitForText(app, "Push notifications");
     const checkButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
       'button[aria-label="Check shared push access"]',
     );
@@ -604,4 +604,16 @@ async function waitForText(
   throw new Error(
     `Timed out waiting for "${text}". Visible text: ${app.shadowRoot?.textContent}`,
   );
+}
+
+async function waitForStoredToken(
+  tokenStore: Pick<ReturnType<typeof createBrowserTokenStore>, "getToken">,
+  expected: string,
+): Promise<void> {
+  const deadline = Date.now() + 1000;
+  while (Date.now() < deadline) {
+    if ((await tokenStore.getToken()) === expected) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error(`Timed out waiting for token store to save "${expected}".`);
 }

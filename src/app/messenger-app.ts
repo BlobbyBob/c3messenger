@@ -56,6 +56,14 @@ interface ConversationMessage extends CachedMessage {
   deliveryRetryAt?: number | null;
 }
 
+type ToastSeverity = "info" | "warning" | "error";
+
+interface AppToast {
+  id: number;
+  message: string;
+  severity: ToastSeverity;
+}
+
 type MessengerView = "contacts" | "conversation" | "settings";
 
 const conversationHistoryStateKey = "fortyC3MessengerConversationKey";
@@ -109,8 +117,12 @@ export class MessengerApp extends LitElement {
     activeConversationKey: { state: true },
     currentView: { state: true },
     contactSearch: { state: true },
+    isNewContactDialogOpen: { state: true },
+    newContactError: { state: true },
+    isEditingNickname: { state: true },
     readStatus: { state: true },
     isMarkingMessagesRead: { state: true },
+    toasts: { state: true },
   };
 
   static styles = css`
@@ -136,15 +148,17 @@ export class MessengerApp extends LitElement {
       background: #f3f5f7;
     }
 
+    .shell.contacts-mode {
+      background: #fff;
+    }
+
     .pwa-status,
-    .pwa-message,
     .app-update {
       width: min(58rem, calc(100% - 2rem));
       margin-inline: auto;
     }
 
-    .pwa-status,
-    .pwa-message {
+    .pwa-status {
       color: #4a5967;
       font-size: 0.9rem;
     }
@@ -169,7 +183,7 @@ export class MessengerApp extends LitElement {
 
     .skip-link {
       position: fixed;
-      z-index: 1;
+      z-index: 11;
       inset-block-start: 1rem;
       inset-inline-start: 1rem;
       padding: 0.65rem 0.9rem;
@@ -184,6 +198,9 @@ export class MessengerApp extends LitElement {
     }
 
     header {
+      position: sticky;
+      z-index: 10;
+      inset-block-start: 0;
       display: flex;
       align-items: center;
       gap: 1.5rem;
@@ -220,6 +237,61 @@ export class MessengerApp extends LitElement {
       font-weight: 700;
     }
 
+    .toast-region {
+      position: fixed;
+      z-index: 20;
+      inset-block-start: 4.5rem;
+      inset-inline-end: 1rem;
+      display: grid;
+      gap: 0.5rem;
+      width: min(25rem, calc(100% - 2rem));
+      pointer-events: none;
+    }
+
+    .toast {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+      gap: 0.75rem;
+      padding: 0.75rem 0.85rem;
+      border: 1px solid #d5dce3;
+      border-radius: 0.65rem;
+      color: #394652;
+      background: #fff;
+      box-shadow: 0 0.25rem 0.9rem rgb(23 33 43 / 12%);
+      font-size: 0.875rem;
+      pointer-events: auto;
+    }
+
+    .toast--warning {
+      border-color: #e5d3a6;
+      background: #fffaf0;
+    }
+
+    .toast--error {
+      border-color: #e6b9b9;
+      background: #fff5f5;
+    }
+
+    .toast-dismiss {
+      display: grid;
+      width: 1.6rem;
+      min-height: 1.6rem;
+      padding: 0;
+      place-items: center;
+      border: 0;
+      border-radius: 50%;
+      color: #66727d;
+      background: transparent;
+      font-size: 1.15rem;
+      line-height: 1;
+    }
+
+    .toast-dismiss:hover {
+      color: #17212b;
+      background: #edf0f2;
+    }
+
     a:focus-visible,
     main:focus-visible,
     input:focus-visible,
@@ -232,6 +304,21 @@ export class MessengerApp extends LitElement {
       width: min(64rem, calc(100% - 2rem));
       margin: 0 auto;
       padding-block: clamp(1rem, 4vh, 2.5rem);
+    }
+
+    .contacts-main {
+      width: 100%;
+      max-width: none;
+      min-height: calc(100dvh - 4rem);
+      margin: 0;
+      padding: 0 0 calc(5.5rem + env(safe-area-inset-bottom));
+    }
+
+    .contacts-main > h1 {
+      width: min(64rem, 100%);
+      margin-inline: auto;
+      padding: 1.15rem clamp(1rem, 4vw, 2rem) 0.65rem;
+      font-size: clamp(1.6rem, 4vw, 2rem);
     }
 
     h1 {
@@ -260,21 +347,88 @@ export class MessengerApp extends LitElement {
 
     .contacts-toolbar {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 0.5rem 1rem;
-      margin-block-start: 1rem;
-      border-radius: 0.75rem 0.75rem 0 0;
+      align-items: center;
+      gap: 0.75rem;
+      margin: 0;
+      padding: 0.65rem clamp(1rem, 4vw, 2rem);
+      border: 0;
+      border-block: 1px solid #e8ebee;
+      border-radius: 0;
+      background: #fff;
     }
 
     .contacts-toolbar label {
-      grid-column: 1 / -1;
-      color: #4a5967;
-      font-size: 0.9rem;
-      font-weight: 600;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
     }
 
     .contacts-toolbar input {
       width: 100%;
+      max-width: 64rem;
+      min-height: 2.8rem;
+      padding-inline: 1rem;
+      border-color: transparent;
+      border-radius: 999px;
+      background: #f1f3f5;
+    }
+
+    .contacts-section {
+      width: 100%;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+    }
+
+    .conversation-main {
+      width: 100%;
+      max-width: none;
+      min-height: calc(100dvh - 4rem);
+      margin: 0;
+      padding: 0;
+    }
+
+    .conversation-main > h1 {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .conversation-section {
+      display: flex;
+      min-height: calc(100dvh - 4rem);
+      flex-direction: column;
+      margin: 0;
+      padding: 0 0 6.2rem;
+      border: 0;
+      border-radius: 0;
+      background: #fff;
+    }
+
+    .contacts-section > h2 {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
     }
 
     .auth-form {
@@ -282,14 +436,6 @@ export class MessengerApp extends LitElement {
       gap: 0.6rem;
       max-width: 28rem;
       margin-block-start: 1.5rem;
-    }
-
-    .message-form {
-      display: grid;
-      gap: 0.6rem;
-      margin-block-start: 1rem;
-      padding-block-start: 1rem;
-      border-top: 1px solid #d9e0e6;
     }
 
     input,
@@ -330,73 +476,120 @@ export class MessengerApp extends LitElement {
     .conversation-list {
       display: grid;
       gap: 0;
-      margin: 1rem 0 0;
+      margin: 0;
       padding: 0;
-      border: 1px solid #d9e0e6;
-      border-radius: 0.75rem;
-      overflow: hidden;
       list-style: none;
       background: #fff;
     }
 
     .conversation {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 0.2rem 1rem;
-      padding: 0.9rem 1rem;
-      border-bottom: 1px solid #e4e9ed;
+      display: block;
+      padding: 0;
     }
 
-    .conversation:last-child {
-      border-bottom: 0;
+    .conversation + .conversation {
+      border-top: 1px solid #eceff1;
     }
 
     .conversation h3 {
       margin: 0;
-      grid-column: 1;
     }
 
     .conversation-open {
-      display: flex;
+      display: grid;
+      grid-template-columns: 3.25rem minmax(0, 1fr) auto;
       align-items: center;
+      gap: 0 0.9rem;
       width: 100%;
-      min-height: 2.8rem;
-      padding: 0;
+      min-height: 5.2rem;
+      padding: 0.7rem clamp(1rem, 4vw, 2rem);
       border: 0;
+      border-radius: 0;
       color: #17212b;
-      background: transparent;
-      font-weight: 700;
+      background: #fff;
+      font-weight: 400;
       text-align: start;
     }
 
-    .conversation-open::before {
+    .conversation-open:hover {
+      background: #f8f9fa;
+    }
+
+    .conversation-avatar {
       display: grid;
-      width: 2.75rem;
-      height: 2.75rem;
-      flex: 0 0 auto;
       place-items: center;
-      margin-inline-end: 0.8rem;
+      width: 3.25rem;
+      height: 3.25rem;
       border-radius: 50%;
-      color: #0c5068;
-      background: #dcecf2;
-      content: attr(data-initial);
-      font-size: 1.1rem;
-      font-weight: 700;
+      color: hsl(var(--avatar-hue) 58% 36%);
+      background: hsl(var(--avatar-hue) 73% 88%);
+      font-size: 1.25rem;
+      font-weight: 650;
+    }
+
+    .conversation-details {
+      display: grid;
+      min-width: 0;
+      gap: 0.15rem;
+    }
+
+    .conversation-name {
+      display: block;
+      overflow: hidden;
+      color: #20272f;
+      font-size: 1rem;
+      font-weight: 650;
+      line-height: 1.2;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .conversation-preview {
-      grid-column: 1;
+      display: block;
+      max-width: 100%;
       margin: 0;
-      color: #4a5967;
-      font-size: 0.92rem;
-      overflow-wrap: anywhere;
+      overflow: hidden;
+      color: #68737d;
+      font-size: 0.9rem;
+      font-weight: 400;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .conversation-meta {
+      display: grid;
+      grid-template-rows: auto minmax(1.2rem, 1fr) auto;
+      align-self: stretch;
+      justify-items: end;
+      min-width: 3.2rem;
+      padding-block: 0.1rem;
     }
 
     .conversation-time {
-      grid-column: 2;
-      grid-row: 2;
-      color: #5b6872;
-      font-size: 0.8rem;
+      color: #68737d;
+      font-size: 0.75rem;
+      white-space: nowrap;
+    }
+
+    .unread-indicator {
+      align-self: center;
+      width: 0.55rem;
+      height: 0.55rem;
+      border-radius: 50%;
+      background: #3a76f0;
+    }
+
+    .unread-indicator[hidden] {
+      display: none;
+    }
+
+    .conversation-delivery {
+      max-width: 5rem;
+      overflow: hidden;
+      color: #62738a;
+      font-size: 0.68rem;
+      line-height: 1.1;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
 
@@ -405,26 +598,15 @@ export class MessengerApp extends LitElement {
       font-size: 0.9rem;
     }
 
-    .unread-count {
-      grid-column: 2;
-      grid-row: 1;
-      align-self: center;
-      min-width: 1.4rem;
-      padding: 0.1rem 0.4rem;
-      border-radius: 999px;
-      color: #fff;
-      background: #176b87;
-      font-weight: 700;
-      text-align: center;
-    }
-
     .conversation-thread-header {
       display: flex;
       align-items: center;
       gap: 1rem;
-      margin-block-end: 1rem;
-      padding-block-end: 1rem;
+      min-height: 4rem;
+      margin: 0;
+      padding: 0.5rem clamp(1rem, 4vw, 2rem);
       border-bottom: 1px solid #d9e0e6;
+      background: #fff;
     }
 
     .conversation-thread-header h2 {
@@ -432,12 +614,65 @@ export class MessengerApp extends LitElement {
       font-size: 1.2rem;
     }
 
+    .conversation-name-button {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      min-height: 2.5rem;
+      padding: 0;
+      border: 0;
+      color: #17212b;
+      background: transparent;
+      font-weight: 700;
+    }
+
+    .conversation-name-button:hover {
+      color: #2f5fb9;
+      background: transparent;
+    }
+
+    .conversation-name-edit-icon {
+      display: inline-grid;
+      place-items: center;
+      color: #71808e;
+    }
+
+    .conversation-name-edit-icon svg {
+      width: 0.9rem;
+      height: 0.9rem;
+      fill: none;
+      stroke: currentColor;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-width: 1.8;
+    }
+
+    .conversation-name-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.25rem 0.65rem;
+    }
+
+    .conversation-original-name {
+      color: #68737d;
+      font-size: 0.9rem;
+      font-weight: 400;
+    }
+
+    .conversation-nickname-input {
+      min-height: 2.5rem;
+      max-width: min(22rem, 55vw);
+      border-radius: 0.5rem;
+    }
+
     .conversation-messages {
       display: grid;
       gap: 0.6rem;
-      max-height: min(62vh, 42rem);
-      margin: 0;
-      padding: 0;
+      width: 100%;
+      max-height: calc(100dvh - 11rem);
+      margin: 0 auto;
+      padding: 1rem clamp(1rem, 4vw, 2rem);
       overflow-y: auto;
       list-style: none;
     }
@@ -489,11 +724,14 @@ export class MessengerApp extends LitElement {
 
     .settings-grid {
       display: grid;
-      gap: 1rem;
-      margin-block-start: 1rem;
+      gap: 1.25rem;
+      margin-block-start: 1.25rem;
     }
 
     .settings-grid > section {
+      display: grid;
+      align-content: start;
+      gap: 0.75rem;
       margin: 0;
       padding: clamp(1rem, 3vw, 1.5rem);
       border: 1px solid #d9e0e6;
@@ -501,14 +739,30 @@ export class MessengerApp extends LitElement {
       background: #fff;
     }
 
-    .nickname-field {
+    .settings-grid > section h2 {
+      margin: 0;
+      font-size: 1.15rem;
+      line-height: 1.3;
+    }
+
+    .settings-grid > section p {
+      margin: 0;
+    }
+
+    .settings-grid .auth-form {
+      gap: 0.75rem;
+      margin-block-start: 0;
+    }
+
+    .settings-grid .account-status {
       display: grid;
-      gap: 0.25rem;
-      max-width: 24rem;
-      grid-column: 1 / -1;
-      margin-block-start: 0.75rem;
-      color: #4a5967;
-      font-size: 0.9rem;
+      gap: 0.35rem;
+      margin: 0;
+    }
+
+    .settings-grid > .app-update {
+      width: auto;
+      max-width: none;
     }
 
     .message-actions {
@@ -516,6 +770,151 @@ export class MessengerApp extends LitElement {
       flex-wrap: wrap;
       gap: 0.75rem;
       margin-block-start: 1rem;
+    }
+
+    .contacts-section > .message-actions {
+      margin: 0;
+      padding: 0.75rem clamp(1rem, 4vw, 2rem);
+    }
+
+    .message-form.conversation-composer {
+      position: fixed;
+      z-index: 4;
+      inset-inline: 0;
+      inset-block-end: 0;
+      display: grid;
+      gap: 0.35rem;
+      margin: 0;
+      padding: 0.6rem clamp(1rem, 4vw, 2rem)
+        calc(0.6rem + env(safe-area-inset-bottom));
+      border: 0;
+      border-top: 1px solid #e1e6eb;
+      background: #fff;
+    }
+
+    .message-composer-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 2.9rem;
+      align-items: end;
+      gap: 0.6rem;
+      width: min(64rem, 100%);
+      margin-inline: auto;
+    }
+
+    .message-composer-input {
+      width: 100%;
+      min-height: 2.9rem;
+      max-height: 7rem;
+      padding: 0.7rem 1rem;
+      resize: none;
+      border-color: #dfe4e9;
+      border-radius: 1.5rem;
+      background: #f5f6f7;
+    }
+
+    .message-composer-row > button {
+      display: grid;
+      width: 2.9rem;
+      min-height: 2.9rem;
+      padding: 0;
+      place-items: center;
+      justify-self: initial;
+      border: 0;
+      border-radius: 50%;
+      background: #3a76f0;
+    }
+
+    .message-composer-row > button:hover {
+      background: #2865dc;
+    }
+
+    .message-composer-row svg {
+      width: 1.25rem;
+      height: 1.25rem;
+      fill: none;
+      stroke: currentColor;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-width: 2;
+    }
+
+    .new-chat-button {
+      position: fixed;
+      z-index: 5;
+      inset-inline-start: clamp(1rem, 4vw, 2rem);
+      inset-block-end: calc(1rem + env(safe-area-inset-bottom));
+      display: grid;
+      width: 3.5rem;
+      height: 3.5rem;
+      min-height: 3.5rem;
+      padding: 0;
+      place-items: center;
+      border: 0;
+      border-radius: 50%;
+      color: #fff;
+      background: #3a76f0;
+      box-shadow: 0 0.25rem 0.85rem rgb(20 49 90 / 24%);
+      font-size: 2rem;
+      font-weight: 300;
+      line-height: 1;
+    }
+
+    .new-chat-button:hover {
+      background: #2865dc;
+    }
+
+    .new-chat-backdrop {
+      position: fixed;
+      z-index: 10;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 1rem;
+      background: rgb(18 27 38 / 48%);
+    }
+
+    .new-chat-dialog {
+      width: min(28rem, 100%);
+      margin: 0;
+      padding: 1.5rem;
+      border: 0;
+      border-radius: 1rem;
+      background: #fff;
+      box-shadow: 0 1rem 3rem rgb(0 0 0 / 24%);
+    }
+
+    .new-chat-dialog h2 {
+      margin: 0 0 1rem;
+      font-size: 1.25rem;
+    }
+
+    .new-chat-form {
+      display: grid;
+      gap: 0.6rem;
+    }
+
+    .new-chat-form label {
+      color: #4a5967;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+
+    .new-chat-form input {
+      width: 100%;
+      border-radius: 0.65rem;
+    }
+
+    .new-chat-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.6rem;
+      margin-block-start: 0.5rem;
+    }
+
+    .new-chat-cancel {
+      border-color: transparent;
+      color: #34495e;
+      background: transparent;
     }
 
     .sr-only {
@@ -551,15 +950,22 @@ export class MessengerApp extends LitElement {
       }
 
       .contacts-toolbar {
-        grid-template-columns: 1fr;
-      }
-
-      .contacts-toolbar label {
-        grid-column: 1;
+        padding-inline: 0.75rem;
       }
 
       .conversation-messages li {
         max-width: 90%;
+      }
+
+      .conversation-open {
+        grid-template-columns: 3rem minmax(0, 1fr) auto;
+        gap: 0 0.7rem;
+        padding-inline: 0.75rem;
+      }
+
+      .conversation-avatar {
+        width: 3rem;
+        height: 3rem;
       }
     }
   `;
@@ -605,8 +1011,12 @@ export class MessengerApp extends LitElement {
   declare private activeConversationKey: string | null;
   declare private currentView: MessengerView;
   declare private contactSearch: string;
+  declare private isNewContactDialogOpen: boolean;
+  declare private newContactError: string;
+  declare private isEditingNickname: boolean;
   declare private readStatus: string;
   declare private isMarkingMessagesRead: boolean;
+  declare private toasts: AppToast[];
   private activeToken: string | null;
   private historySyncGeneration: number;
   private isFlushingOutbox: boolean;
@@ -618,6 +1028,9 @@ export class MessengerApp extends LitElement {
   private draftLoadError: unknown | null;
   private draftReady: Promise<void>;
   private pushAccessRefreshGeneration: number;
+  private toastSequence: number;
+  private toastTimers: Map<number, number>;
+  private hasNotifiedPwaUpdate: boolean;
 
   constructor() {
     super();
@@ -655,8 +1068,12 @@ export class MessengerApp extends LitElement {
     this.activeConversationKey = null;
     this.currentView = "contacts";
     this.contactSearch = "";
+    this.isNewContactDialogOpen = false;
+    this.newContactError = "";
+    this.isEditingNickname = false;
     this.readStatus = "";
     this.isMarkingMessagesRead = false;
+    this.toasts = [];
     this.activeToken = null;
     this.historySyncGeneration = 0;
     this.isFlushingOutbox = false;
@@ -668,6 +1085,9 @@ export class MessengerApp extends LitElement {
     this.draftLoadError = null;
     this.draftReady = Promise.resolve();
     this.pushAccessRefreshGeneration = 0;
+    this.toastSequence = 0;
+    this.toastTimers = new Map();
+    this.hasNotifiedPwaUpdate = false;
   }
 
   connectedCallback(): void {
@@ -689,8 +1109,105 @@ export class MessengerApp extends LitElement {
       window.clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
+    for (const timer of this.toastTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    this.toastTimers.clear();
+    this.toasts = [];
+    this.hasNotifiedPwaUpdate = false;
     this.cancelHistorySync();
     super.disconnectedCallback();
+  }
+
+  protected updated(changedProperties: Map<PropertyKey, unknown>): void {
+    const statusProperties = [
+      "pwaStatus",
+      "statusMessage",
+      "messagesStatus",
+      "sendStatus",
+      "draftStatus",
+      "readStatus",
+      "pushAccessStatus",
+      "clearDataStatus",
+      "newContactError",
+    ] as const;
+
+    for (const property of statusProperties) {
+      const previousValue = changedProperties.get(property);
+      if (typeof previousValue !== "string") continue;
+      const message = this[property].trim();
+      if (message && !shouldSuppressToast(message)) {
+        this.showToast(message, toastSeverity(message));
+      }
+    }
+
+    if (
+      changedProperties.has("authResult") &&
+      this.authResult?.canReadMessages &&
+      !this.authResult.canSend
+    ) {
+      this.showToast("Sending is currently unavailable.", "warning");
+    }
+
+    if (changedProperties.has("pushAccessState")) {
+      const previousState = changedProperties.get("pushAccessState");
+      if (isRecord(previousState)) {
+        const previousEnabled = previousState.enabled === true;
+        const previousDeviceCount =
+          typeof previousState.deviceCount === "number"
+            ? previousState.deviceCount
+            : 0;
+        if (
+          previousEnabled !== this.pushAccessState.enabled ||
+          previousDeviceCount !== this.pushAccessState.deviceCount
+        ) {
+          this.showToast(
+            this.pushAccessState.enabled
+              ? `Push notifications are enabled on ${this.pushAccessState.deviceCount} ${this.pushAccessState.deviceCount === 1 ? "device" : "devices"}.`
+              : "Push notifications are off.",
+            "info",
+          );
+        }
+      }
+    }
+
+    if (this.pwaUpdateAvailable && !this.hasNotifiedPwaUpdate) {
+      this.hasNotifiedPwaUpdate = true;
+      this.showToast("A new app version is ready.", "info");
+    } else if (!this.pwaUpdateAvailable) {
+      this.hasNotifiedPwaUpdate = false;
+    }
+  }
+
+  private showToast(message: string, severity: ToastSeverity): void {
+    const text = message.trim();
+    if (!text) return;
+
+    const id = ++this.toastSequence;
+    const toast: AppToast = { id, message: text, severity };
+    const nextToasts = [...this.toasts, toast];
+    if (nextToasts.length > 3) {
+      const removedToast = nextToasts.shift();
+      if (removedToast) {
+        const timer = this.toastTimers.get(removedToast.id);
+        if (timer !== undefined) window.clearTimeout(timer);
+        this.toastTimers.delete(removedToast.id);
+      }
+    }
+    this.toasts = nextToasts;
+
+    const timeout = severity === "info" ? 5_000 : 8_000;
+    this.toastTimers.set(
+      id,
+      window.setTimeout(() => this.dismissToast(id), timeout),
+    );
+  }
+
+  private dismissToast(id: number): void {
+    const timer = this.toastTimers.get(id);
+    if (timer !== undefined) window.clearTimeout(timer);
+    this.toastTimers.delete(id);
+    this.toasts = this.toasts.filter((toast) => toast.id !== id);
   }
 
   private readonly handlePopState = async (
@@ -701,6 +1218,7 @@ export class MessengerApp extends LitElement {
     this.currentView =
       readMessengerView(event.state) ??
       (conversationKey ? "conversation" : "contacts");
+    this.isEditingNickname = false;
     this.readStatus = "";
     await this.updateComplete;
     this.shadowRoot?.querySelector<HTMLElement>("main")?.focus();
@@ -709,11 +1227,11 @@ export class MessengerApp extends LitElement {
     }
   };
 
-  private readonly handleShowContacts = (): void => {
-    this.navigateToView("contacts");
-  };
-
   private readonly handleShowSettings = (): void => {
+    if (this.currentView === "settings") {
+      window.history.back();
+      return;
+    }
     this.navigateToView("settings");
   };
 
@@ -721,15 +1239,134 @@ export class MessengerApp extends LitElement {
     this.contactSearch = (event.currentTarget as HTMLInputElement).value;
   };
 
-  private readonly handleStartConversation = async (): Promise<void> => {
+  private readonly handleOpenNewContactDialog = async (): Promise<void> => {
     if (this.isClearingData) return;
-    this.activeConversationKey = null;
-    this.readStatus = "";
-    this.navigateToView("conversation");
+    await this.draftReady;
+    if (this.isClearingData) return;
+    this.newContactError = "";
+    this.isNewContactDialogOpen = true;
     await this.updateComplete;
     this.shadowRoot
-      ?.querySelector<HTMLInputElement>("#message-recipient")
+      ?.querySelector<HTMLInputElement>("#new-contact-username")
       ?.focus();
+  };
+
+  private readonly handleCloseNewContactDialog = async (): Promise<void> => {
+    this.isNewContactDialogOpen = false;
+    await this.updateComplete;
+    this.shadowRoot
+      ?.querySelector<HTMLButtonElement>(".new-chat-button")
+      ?.focus();
+  };
+
+  private readonly handleNewContactDialogKeydown = (
+    event: KeyboardEvent,
+  ): void => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      void this.handleCloseNewContactDialog();
+      return;
+    }
+    if (event.key !== "Tab") return;
+
+    const focusableElements = Array.from(
+      this.shadowRoot?.querySelectorAll<HTMLElement>(
+        ".new-chat-dialog input:not(:disabled), .new-chat-dialog button:not(:disabled)",
+      ) ?? [],
+    );
+    const first = focusableElements[0];
+    const last = focusableElements.at(-1);
+    if (!first || !last) return;
+
+    if (event.shiftKey && this.shadowRoot?.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && this.shadowRoot?.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  private readonly handleNewContactBackdropClick = (
+    event: MouseEvent,
+  ): void => {
+    if (event.target === event.currentTarget) {
+      void this.handleCloseNewContactDialog();
+    }
+  };
+
+  private readonly handleNewContactInput = (): void => {
+    this.newContactError = "";
+  };
+
+  private readonly handleSubmitNewContact = async (
+    event: Event,
+  ): Promise<void> => {
+    event.preventDefault();
+    if (this.isClearingData) return;
+
+    const input = (event.currentTarget as HTMLFormElement).querySelector<
+      HTMLInputElement
+    >("#new-contact-username");
+    const username = input?.value.trim();
+    if (!username) {
+      this.newContactError = "Enter a contact username.";
+      input?.focus();
+      return;
+    }
+
+    const existingConversation = this.getConversations().find(
+      (conversation) => conversation.username === username,
+    );
+    this.activeConversationKey = existingConversation?.key ?? null;
+    this.draft = { ...this.draft, recipient: username };
+    this.draftChanged = true;
+    void this.persistDraft(this.draft);
+    this.readStatus = "";
+    this.isNewContactDialogOpen = false;
+    this.navigateToView("conversation");
+    await this.updateComplete;
+    const nextField =
+      this.shadowRoot?.querySelector<HTMLTextAreaElement>("#message-body") ??
+      this.shadowRoot?.querySelector<HTMLInputElement>("#message-recipient") ??
+      this.shadowRoot?.querySelector<HTMLElement>("main");
+    nextField?.focus();
+
+    if (existingConversation) {
+      void this.markConversationMessagesRead(existingConversation.key);
+    }
+  };
+
+  private readonly handleEditNickname = async (): Promise<void> => {
+    if (this.isClearingData) return;
+    this.isEditingNickname = true;
+    await this.updateComplete;
+    const input =
+      this.shadowRoot?.querySelector<HTMLInputElement>(
+        ".conversation-nickname-input",
+      );
+    input?.focus();
+    input?.select();
+  };
+
+  private readonly handleNicknameEditKeydown = (
+    event: KeyboardEvent,
+  ): void => {
+    const input = event.currentTarget as HTMLInputElement;
+    if (event.key === "Escape") {
+      const username = input.dataset.peer;
+      input.value = username
+        ? this.messageCache.nicknames[username] ?? ""
+        : "";
+      this.isEditingNickname = false;
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      input.blur();
+    }
+  };
+
+  private readonly handleNicknameEditBlur = (): void => {
+    this.isEditingNickname = false;
   };
 
   private navigateToView(view: MessengerView): void {
@@ -748,6 +1385,19 @@ export class MessengerApp extends LitElement {
   }
 
   protected async firstUpdated(): Promise<void> {
+    const historyState = window.history.state;
+    this.activeConversationKey = null;
+    this.currentView = "contacts";
+    window.history.replaceState(
+      {
+        ...(isRecord(historyState) ? historyState : {}),
+        [conversationHistoryStateKey]: null,
+        [messengerViewHistoryStateKey]: "contacts",
+      },
+      "",
+      window.location.href,
+    );
+
     if (this.notificationPreferencesStore) {
       try {
         this.notificationPreviewsEnabled =
@@ -757,6 +1407,7 @@ export class MessengerApp extends LitElement {
           : "Message previews are disabled.";
       } catch (error) {
         this.notificationSettingsStatus = `Notification preferences could not be loaded: ${errorMessage(error)}`;
+        this.showToast(this.notificationSettingsStatus, "error");
       }
     }
 
@@ -863,29 +1514,13 @@ export class MessengerApp extends LitElement {
       conversations.find(
         ({ key }) => key === this.activeConversationKey,
       ) ?? null;
-    const notificationSettingsMessage =
-      this.notificationSettingsStatus ||
-      (!this.notificationPreferencesStore
-        ? "Notification preview settings are unavailable."
-        : !this.notificationPreviewsEnabled &&
-            !this.authResult?.canReadMessages
-          ? "Connect an account with Message access to enable previews."
-          : "");
 
     return html`
       <a class="skip-link" href="#main-content">Skip to content</a>
-      <div class="shell">
+      <div class="shell ${this.currentView === "contacts" ? "contacts-mode" : ""}">
         <header>
           <a class="brand" href="#main-content">40C3 Messenger</a>
           <nav aria-label="Primary">
-            <button
-              type="button"
-              aria-label="Contacts"
-              aria-current=${this.currentView === "contacts" ? "page" : "false"}
-              @click=${this.handleShowContacts}
-            >
-              Contacts
-            </button>
             <button
               type="button"
               aria-label="Settings"
@@ -896,34 +1531,44 @@ export class MessengerApp extends LitElement {
             </button>
           </nav>
         </header>
-        ${this.pwaStatus
-          ? html`<p class="pwa-message" role="status">${this.pwaStatus}</p>`
-          : ""}
-        ${this.pwaUpdateAvailable
+        ${this.toasts.length > 0
           ? html`
-              <section class="app-update" aria-labelledby="app-update-heading">
-                <h2 id="app-update-heading">A new app version is ready</h2>
-                <p>
-                  Your Message drafts, saved history, and queued Messages are
-                  saved locally.
-                </p>
-                <button
-                  type="button"
-                  aria-label="Reload to update"
-                  ?disabled=${this.isSending ||
-                  this.isSubmitting ||
-                  this.isSynchronizingMessages ||
-                  this.isClearingData ||
-                  this.pwaUpdateApplying}
-                  @click=${this.handleApplyPwaUpdate}
-                >
-                  Reload to update
-                </button>
-              </section>
+              <div class="toast-region" aria-label="Notifications">
+                ${this.toasts.map(
+                  ({ id, message, severity }) => html`
+                    <div
+                      class="toast toast--${severity}"
+                      role=${severity === "error" ? "alert" : "status"}
+                      aria-live=${severity === "error"
+                        ? "assertive"
+                        : "polite"}
+                      aria-atomic="true"
+                    >
+                      <span>${message}</span>
+                      <button
+                        class="toast-dismiss"
+                        type="button"
+                        aria-label="Dismiss notification: ${message}"
+                        @click=${() => this.dismissToast(id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  `,
+                )}
+              </div>
             `
           : ""}
-        <main id="main-content" tabindex="-1">
-          <h1>
+        <main
+          id="main-content"
+          class=${this.currentView === "contacts"
+            ? "contacts-main"
+            : this.currentView === "conversation"
+              ? "conversation-main"
+              : ""}
+          tabindex="-1"
+        >
+          <h1 class=${this.currentView === "conversation" ? "sr-only" : ""}>
             ${this.currentView === "contacts"
               ? "Contacts"
               : this.currentView === "conversation"
@@ -933,7 +1578,9 @@ export class MessengerApp extends LitElement {
           ${this.currentView === "contacts"
             ? html`
                 <div class="contacts-toolbar">
-                  <label for="contact-search">Search Contacts</label>
+                  <label class="sr-only" for="contact-search">
+                    Search Contacts
+                  </label>
                   <input
                     id="contact-search"
                     type="search"
@@ -941,20 +1588,18 @@ export class MessengerApp extends LitElement {
                     .value=${this.contactSearch}
                     @input=${this.handleContactSearchInput}
                   />
-                  <button
-                    type="button"
-                    aria-label="Start a Direct conversation"
-                    @click=${this.handleStartConversation}
-                  >
-                    New conversation
-                  </button>
                 </div>
               `
             : ""}
           ${this.currentView !== "settings"
             ? html`
           <section
-            aria-labelledby="conversations-heading"
+            class=${this.currentView === "contacts"
+              ? "contacts-section"
+              : "conversation-section"}
+            aria-labelledby=${this.currentView === "conversation"
+              ? "conversation-title"
+              : "conversations-heading"}
             aria-busy=${this.isLoadingMessages ? "true" : "false"}
           >
             ${this.currentView === "conversation"
@@ -969,18 +1614,71 @@ export class MessengerApp extends LitElement {
                     >
                       Contacts
                     </button>
-                    <h2 id="conversations-heading">
+                    <h2 id="conversation-title">
                       ${activeConversation
-                        ? activeConversation.nickname ||
-                          activeConversation.displayName
+                        ? activeConversation.username
+                          ? this.isEditingNickname
+                            ? html`<div class="conversation-name-group">
+                                <input
+                                  class="conversation-nickname-input"
+                                  aria-label="Nickname for ${activeConversation.username}"
+                                  data-peer=${activeConversation.username}
+                                  autocomplete="off"
+                                  placeholder=${activeConversation.displayName}
+                                  .value=${activeConversation.nickname}
+                                  ?disabled=${this.isClearingData}
+                                  @change=${this.handleNicknameChange}
+                                  @blur=${this.handleNicknameEditBlur}
+                                  @keydown=${this.handleNicknameEditKeydown}
+                                />
+                                ${activeConversation.nickname
+                                  ? html`<span class="conversation-original-name">
+                                      ${activeConversation.displayName}
+                                    </span>`
+                                  : ""}
+                              </div>
+                              `
+                            : html`
+                                <div class="conversation-name-group">
+                                  <button
+                                    class="conversation-name-button"
+                                    type="button"
+                                    aria-label="Edit nickname for ${activeConversation.displayName}"
+                                    @click=${this.handleEditNickname}
+                                  >
+                                    <span>
+                                      ${activeConversation.nickname ||
+                                      activeConversation.displayName}
+                                    </span>
+                                    <span
+                                      class="conversation-name-edit-icon"
+                                      aria-hidden="true"
+                                    >
+                                      <svg viewBox="0 0 24 24">
+                                        <path
+                                          d="m16 4 4 4M4 20l4-.8L20 7.2 16.8 4 4.8 16Z"
+                                        ></path>
+                                      </svg>
+                                    </span>
+                                  </button>
+                                  ${activeConversation.nickname
+                                    ? html`<span
+                                        class="conversation-original-name"
+                                      >
+                                        ${activeConversation.displayName}
+                                      </span>`
+                                    : ""}
+                                </div>
+                              `
+                          : activeConversation.nickname ||
+                            activeConversation.displayName
                         : "New Direct conversation"}
                     </h2>
                   </div>
                 `
-              : html`<h2 id="conversations-heading">Direct conversations</h2>`}
-            <p role="status" aria-live="polite" aria-atomic="true">
-              ${this.messagesStatus}
-            </p>
+                : html`<h2 class="sr-only" id="conversations-heading">
+                    Direct conversations
+                  </h2>`}
             ${this.currentView === "conversation"
               ? html`
                   ${activeConversation
@@ -1008,7 +1706,7 @@ export class MessengerApp extends LitElement {
                                   <p>${message.body}</p>
                                   ${message.deliveryStatus
                                     ? html`
-                                        <p class="delivery-status" role="status">
+                                        <p class="delivery-status">
                                           ${deliveryStatusLabel(message)}
                                         </p>
                                       `
@@ -1024,29 +1722,12 @@ export class MessengerApp extends LitElement {
                               `,
                             )}
                         </ul>
-                        ${activeConversation.username
-                          ? html`
-                              <label class="nickname-field">
-                                Nickname for ${activeConversation.username}
-                                (optional)
-                                <input
-                                  aria-label="Nickname for ${activeConversation.username}"
-                                  data-peer=${activeConversation.username}
-                                  .value=${activeConversation.nickname}
-                                  ?disabled=${this.isClearingData}
-                                  @change=${this.handleNicknameChange}
-                                />
-                              </label>
-                            `
-                          : ""}
                       `
                     : html`<p class="conversation-empty">
-                        Start a Direct conversation by entering a Contact's
-                        username below.
+                        ${this.authResult?.canSend
+                          ? "Send a Message to start this conversation."
+                          : "Connect an account with Message access to start this conversation."}
                       </p>`}
-                  <p role="status" aria-live="polite" aria-atomic="true">
-                    ${this.readStatus}
-                  </p>
                 `
               : filteredConversations.length > 0
                 ? html`
@@ -1057,7 +1738,6 @@ export class MessengerApp extends LitElement {
                       ${filteredConversations.map(
                         ({
                           key,
-                          username,
                           displayName,
                           nickname,
                           messages,
@@ -1068,6 +1748,16 @@ export class MessengerApp extends LitElement {
                               message.read === false,
                           ).length;
                           const latestMessage = messages[0];
+                          const contactName = nickname || displayName;
+                          const preview = latestMessage
+                            ? `${latestMessage.direction === "sent" ? "You: " : ""}${latestMessage.body}`
+                            : "No messages yet";
+                          const deliveryStatus =
+                            latestMessage?.direction === "sent"
+                              ? conversationDeliveryStatus(latestMessage)
+                              : null;
+                          const previewId = `conversation-preview-${encodeURIComponent(key)}`;
+                          const metadataId = `conversation-metadata-${encodeURIComponent(key)}`;
 
                           return html`
                             <li class="conversation">
@@ -1075,61 +1765,61 @@ export class MessengerApp extends LitElement {
                                 <button
                                   type="button"
                                   class="conversation-open"
-                                  aria-label="Open conversation with ${displayName}"
-                                  data-initial=${(nickname || displayName)
-                                    .slice(0, 1)
-                                    .toUpperCase()}
+                                  aria-label="Open conversation with ${contactName}"
+                                  aria-describedby="${previewId} ${metadataId}"
+                                  style="--avatar-hue: ${nameSeededHue(contactName)}"
                                   ?disabled=${this.isClearingData ||
                                   this.isMarkingMessagesRead}
                                   @click=${() =>
                                     this.handleOpenConversation(key)}
                                 >
-                                  ${nickname || displayName}
+                                  <span
+                                    class="conversation-avatar"
+                                    aria-hidden="true"
+                                  >
+                                    ${nameInitial(contactName)}
+                                  </span>
+                                  <span class="conversation-details">
+                                    <span class="conversation-name">
+                                      ${contactName}
+                                    </span>
+                                    <span
+                                      class="conversation-preview"
+                                      id=${previewId}
+                                    >
+                                      ${preview}
+                                    </span>
+                                  </span>
+                                  <span
+                                    class="conversation-meta"
+                                    id=${metadataId}
+                                  >
+                                    ${latestMessage
+                                      ? html`
+                                          <time
+                                            class="conversation-time"
+                                            datetime=${latestMessage.timestamp}
+                                          >
+                                            ${formatShortMessageTimestamp(
+                                              latestMessage.timestamp,
+                                            )}
+                                          </time>
+                                        `
+                                      : html`<span class="conversation-time"></span>`}
+                                    <span
+                                      class="unread-indicator"
+                                      aria-label="${unreadCount} unread message${unreadCount === 1 ? "" : "s"}"
+                                      ?hidden=${unreadCount === 0}
+                                    ></span>
+                                    <span
+                                      class="conversation-delivery"
+                                      aria-label=${deliveryStatus ?? ""}
+                                    >
+                                      ${deliveryStatus ?? ""}
+                                    </span>
+                                  </span>
                                 </button>
                               </h3>
-                              ${latestMessage
-                                ? html`
-                                    <p class="conversation-preview">
-                                      ${latestMessage.body}
-                                    </p>
-                                    <time
-                                      class="conversation-time"
-                                      datetime=${latestMessage.timestamp}
-                                    >
-                                      ${formatMessageTimestamp(
-                                        latestMessage.timestamp,
-                                      )}
-                                    </time>
-                                    ${latestMessage.deliveryStatus
-                                      ? html`
-                                          <p class="delivery-status" role="status">
-                                            ${deliveryStatusLabel(latestMessage)}
-                                          </p>
-                                        `
-                                      : ""}
-                                  `
-                                : ""}
-                              ${unreadCount > 0
-                                ? html`
-                                    <span class="unread-count">
-                                      ${unreadCount} unread
-                                    </span>
-                                  `
-                                : ""}
-                              ${username
-                                ? html`
-                                    <label class="nickname-field">
-                                      Nickname for ${username} (optional)
-                                      <input
-                                        aria-label="Nickname for ${username}"
-                                        data-peer=${username}
-                                        .value=${nickname}
-                                        ?disabled=${this.isClearingData}
-                                        @change=${this.handleNicknameChange}
-                                      />
-                                    </label>
-                                  `
-                                : ""}
                             </li>
                           `;
                         },
@@ -1170,32 +1860,6 @@ export class MessengerApp extends LitElement {
                     </button>
                   `
                 : ""}
-              ${this.currentView === "contacts" &&
-              this.authResult?.canReadMessages &&
-              !this.canRetryMessages
-                ? html`
-                    <button
-                      type="button"
-                      aria-label="Refresh messages"
-                      ?disabled=${this.isLoadingMessages ||
-                      this.isSynchronizingMessages ||
-                      this.isClearingData}
-                      @click=${this.handleRefreshMessages}
-                    >
-                      Refresh messages
-                    </button>
-                  `
-                : ""}
-              ${this.currentView === "contacts" && this.canRetryMessages
-                ? html`
-                    <button
-                      type="button"
-                      @click=${this.handleRetryMessages}
-                    >
-                      Retry loading messages
-                    </button>
-                  `
-                : ""}
             </div>
           </section>
           ${queuedMessages.length > 0 && this.currentView === "contacts"
@@ -1208,7 +1872,7 @@ export class MessengerApp extends LitElement {
                             <li>
                               <p><strong>To ${message.recipientUsername}</strong></p>
                               <p>${message.body}</p>
-                              <p class="delivery-status" role="status">
+                              <p class="delivery-status">
                                 ${deliveryStatusLabel(
                                   toConversationMessage(message),
                                 )}
@@ -1232,40 +1896,27 @@ export class MessengerApp extends LitElement {
             : ""}
           ${this.currentView === "conversation" && this.authResult
             ? html`
-                <section aria-labelledby="composer-heading">
-                  <h2 id="composer-heading">Compose a Message</h2>
-                  <form
-                    class="message-form"
-                    @submit=${this.handleSendMessage}
-                  >
-                    <label for="message-recipient">Recipient username</label>
-                    <input
-                      id="message-recipient"
-                      name="recipient_username"
-                      list="contact-suggestions"
-                      autocomplete="off"
-                      required
-                      .value=${this.draft.recipient ||
-                      activeConversation?.username ||
-                      ""}
-                      @input=${this.handleDraftInput}
-                      ?disabled=${this.isSending ||
-                      this.isClearingData ||
-                      this.pwaUpdateApplying}
-                    />
-                    <datalist id="contact-suggestions">
-                      ${conversations.map(
-                        ({ username }) =>
-                          username
-                            ? html`<option value=${username}></option>`
-                            : "",
-                      )}
-                    </datalist>
-                    <label for="message-body">Message</label>
+                <form
+                  class="message-form conversation-composer"
+                  aria-label="Message composer"
+                  @submit=${this.handleSendMessage}
+                >
+                  <input
+                    id="message-recipient"
+                    name="recipient_username"
+                    type="hidden"
+                    .value=${activeConversation
+                      ? activeConversation.username ?? ""
+                      : this.draft.recipient}
+                  />
+                  <div class="message-composer-row">
                     <textarea
+                      class="message-composer-input"
                       id="message-body"
                       name="body"
-                      rows="5"
+                      rows="1"
+                      aria-label="Message"
+                      placeholder="Message"
                       required
                       .value=${this.draft.body}
                       @input=${this.handleDraftInput}
@@ -1273,25 +1924,20 @@ export class MessengerApp extends LitElement {
                       this.isClearingData ||
                       this.pwaUpdateApplying}
                     ></textarea>
-                    ${this.draftStatus
-                      ? html`<p role="alert">${this.draftStatus}</p>`
-                      : ""}
                     <button
                       type="submit"
+                      aria-label="Send message"
                       ?disabled=${this.isSending ||
                       this.isClearingData ||
                       !this.authResult.canSend}
                     >
-                      ${this.isSending ? "Sending…" : "Send message"}
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="m22 2-7 20-4-9-9-4Z"></path>
+                        <path d="M22 2 11 13"></path>
+                      </svg>
                     </button>
-                    <p role="status" aria-live="polite" aria-atomic="true">
-                      ${this.sendStatus ||
-                      (this.authResult.canSend
-                        ? ""
-                        : "Sending is currently unavailable.")}
-                    </p>
-                  </form>
-                </section>
+                  </div>
+                </form>
               `
             : ""}
           ` : ""}
@@ -1322,9 +1968,6 @@ export class MessengerApp extends LitElement {
                 ${this.isSubmitting ? "Checking token…" : "Connect"}
               </button>
             </form>
-            <p role="status" aria-live="polite" aria-atomic="true">
-              ${this.statusMessage}
-            </p>
             ${this.authResult
               ? html`
                   <div class="account-status">
@@ -1336,13 +1979,9 @@ export class MessengerApp extends LitElement {
                         : "Unavailable"}
                     </p>
                     ${!this.authResult.canReadMessages
-                      ? html`
-                          <p role="alert">
-                            Message access is unavailable. Use a token with
-                            message access.
-                            <a href="#account-heading">Review account access</a>
-                          </p>
-                        `
+                      ? html`<p>
+                          <a href="#account-heading">Review account access</a>
+                        </p>`
                       : ""}
                     <p>
                       Sending:
@@ -1352,6 +1991,32 @@ export class MessengerApp extends LitElement {
                 `
               : ""}
           </section>
+          ${this.pwaUpdateAvailable
+            ? html`
+                <section
+                  class="app-update"
+                  aria-labelledby="app-update-heading"
+                >
+                  <h2 id="app-update-heading">A new app version is ready</h2>
+                  <p>
+                    Your Message drafts, saved history, and queued Messages are
+                    saved locally.
+                  </p>
+                  <button
+                    type="button"
+                    aria-label="Reload to update"
+                    ?disabled=${this.isSending ||
+                    this.isSubmitting ||
+                    this.isSynchronizingMessages ||
+                    this.isClearingData ||
+                    this.pwaUpdateApplying}
+                    @click=${this.handleApplyPwaUpdate}
+                  >
+                    Reload to update
+                  </button>
+                </section>
+              `
+            : ""}
           <section id="push-settings" aria-labelledby="push-settings-heading">
             <h2 id="push-settings-heading">Push notifications</h2>
             <p>
@@ -1386,17 +2051,6 @@ export class MessengerApp extends LitElement {
               When enabled, this device fetches unread Messages directly from
               40C3 for notification previews. The relay continues to send only
               a generic alert.
-            </p>
-            <p role="status" aria-live="polite" aria-atomic="true">
-              ${notificationSettingsMessage}
-            </p>
-            <p role="status" aria-live="polite" aria-atomic="true">
-              ${this.pushAccessStatus ||
-              (this.pushAccessState.enabled
-                ? `Push notifications are enabled on ${this.pushAccessState.deviceCount} ${this.pushAccessState.deviceCount === 1 ? "device" : "devices"}.`
-                : this.pushAccessState.localConsent || this.pushAccessKnown
-                  ? "Push notifications are off."
-                  : "Push access has not been checked on this device.")}
             </p>
             ${this.authResult
               ? html`
@@ -1481,9 +2135,6 @@ export class MessengerApp extends LitElement {
                 ? "Removing relay access before clearing local data…"
                 : "Clear local and relay data"}
             </button>
-            <p role="status" aria-live="polite" aria-atomic="true">
-              ${this.clearDataStatus}
-            </p>
           </section>
           <section class="pwa-status" aria-labelledby="debug-heading">
             <h2 id="debug-heading">Debug</h2>
@@ -1512,6 +2163,70 @@ export class MessengerApp extends LitElement {
             `
             : ""}
         </main>
+        ${this.currentView === "contacts"
+          ? html`
+              <button
+                class="new-chat-button"
+                type="button"
+                aria-label="Start a Direct conversation"
+                ?disabled=${this.isClearingData}
+                @click=${this.handleOpenNewContactDialog}
+              >
+                <span aria-hidden="true">+</span>
+              </button>
+            `
+          : ""}
+        ${this.isNewContactDialogOpen
+          ? html`
+              <div
+                class="new-chat-backdrop"
+                @click=${this.handleNewContactBackdropClick}
+              >
+                <section
+                  class="new-chat-dialog"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="new-chat-heading"
+                  @keydown=${this.handleNewContactDialogKeydown}
+                >
+                  <h2 id="new-chat-heading">Start a new chat</h2>
+                  <form
+                    class="new-chat-form"
+                    @submit=${this.handleSubmitNewContact}
+                  >
+                    <label for="new-contact-username">
+                      Contact username
+                    </label>
+                    <input
+                      id="new-contact-username"
+                      name="contact_username"
+                      type="text"
+                      autocomplete="off"
+                      placeholder="Enter a 40C3 username"
+                      required
+                      ?disabled=${this.isClearingData}
+                      @input=${this.handleNewContactInput}
+                    />
+                    <div class="new-chat-actions">
+                      <button
+                        class="new-chat-cancel"
+                        type="button"
+                        @click=${this.handleCloseNewContactDialog}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        ?disabled=${this.isClearingData}
+                      >
+                        Start chat
+                      </button>
+                    </div>
+                  </form>
+                </section>
+              </div>
+            `
+          : ""}
       </div>
     `;
   }
@@ -1580,10 +2295,6 @@ export class MessengerApp extends LitElement {
     void this.synchronizeMessageHistory();
   };
 
-  private readonly handleRetryMessages = (): void => {
-    void this.loadRecentMessages();
-  };
-
   private readonly handleApplyPwaUpdate = async (): Promise<void> => {
     if (this.pwaUpdateApplying) return;
     if (!this.onApplyPwaUpdate) {
@@ -1610,6 +2321,7 @@ export class MessengerApp extends LitElement {
       this.notificationSettingsStatus =
         "Notification preview settings are unavailable.";
       this.notificationPreviewsEnabled = false;
+      this.showToast(this.notificationSettingsStatus, "error");
       return;
     }
 
@@ -1648,9 +2360,11 @@ export class MessengerApp extends LitElement {
       this.notificationSettingsStatus = enabled
         ? "Message previews are enabled."
         : "Message previews are disabled.";
+      this.showToast(this.notificationSettingsStatus, "info");
     } catch (error) {
       this.notificationPreviewsEnabled = previousValue;
       this.notificationSettingsStatus = `Notification previews could not be ${enabled ? "enabled" : "disabled"}: ${errorMessage(error)}`;
+      this.showToast(this.notificationSettingsStatus, "error");
     } finally {
       if (timeout !== null) window.clearTimeout(timeout);
       this.isSavingNotificationSettings = false;
@@ -1818,10 +2532,22 @@ export class MessengerApp extends LitElement {
     this.isChangingPushAccess = true;
     this.pushAccessRefreshGeneration += 1;
     this.pushAccessStatus = pendingStatus;
+    const previousState = this.pushAccessState;
     try {
       this.pushAccessState = await action();
       this.pushAccessKnown = true;
       this.pushAccessStatus = "";
+      if (
+        previousState.enabled === this.pushAccessState.enabled &&
+        previousState.deviceCount === this.pushAccessState.deviceCount
+      ) {
+        this.showToast(
+          this.pushAccessState.enabled
+            ? `Push notifications are enabled on ${this.pushAccessState.deviceCount} ${this.pushAccessState.deviceCount === 1 ? "device" : "devices"}.`
+            : "Push notifications are off.",
+          "info",
+        );
+      }
     } catch (error) {
       this.pushAccessStatus = `${errorPrefix}${errorMessage(error)}`;
     } finally {
@@ -2290,11 +3016,19 @@ export class MessengerApp extends LitElement {
     }, delay);
   }
 
-  private readonly handleRefreshMessages = (): void => {
-    void this.loadRecentMessages();
-  };
-
   private readonly handleOpenConversation = async (key: string): Promise<void> => {
+    const conversation = this.getConversations(true).find(
+      ({ key: conversationKey }) => conversationKey === key,
+    );
+    const recipient =
+      conversation?.username ??
+      (key.startsWith("peer:") ? key.slice("peer:".length) : "");
+    if (recipient && this.draft.recipient !== recipient) {
+      this.draft = { ...this.draft, recipient };
+      this.draftChanged = true;
+      void this.persistDraft(this.draft);
+    }
+
     const currentHistoryState = window.history.state;
     window.history.pushState(
       {
@@ -2325,9 +3059,19 @@ export class MessengerApp extends LitElement {
     const conversationKey = `peer:${username}`;
     url.searchParams.delete("conversation");
     const historyState = window.history.state;
+    const contactsHistoryState = {
+      ...(isRecord(historyState) ? historyState : {}),
+      [conversationHistoryStateKey]: null,
+      [messengerViewHistoryStateKey]: "contacts",
+    };
     window.history.replaceState(
+      contactsHistoryState,
+      "",
+      url.href,
+    );
+    window.history.pushState(
       {
-        ...(isRecord(historyState) ? historyState : {}),
+        ...contactsHistoryState,
         [conversationHistoryStateKey]: conversationKey,
         [messengerViewHistoryStateKey]: "conversation",
       },
@@ -2449,8 +3193,8 @@ export class MessengerApp extends LitElement {
 
   private readonly handleCloseConversation = (): void => {
     if (
-      readConversationHistoryKey(window.history.state) ===
-      this.activeConversationKey
+      readMessengerView(window.history.state) === "conversation" &&
+      readConversationHistoryKey(window.history.state) === this.activeConversationKey
     ) {
       window.history.back();
       return;
@@ -2458,6 +3202,16 @@ export class MessengerApp extends LitElement {
     this.activeConversationKey = null;
     this.currentView = "contacts";
     this.readStatus = "";
+    const currentHistoryState = window.history.state;
+    window.history.replaceState(
+      {
+        ...(isRecord(currentHistoryState) ? currentHistoryState : {}),
+        [conversationHistoryStateKey]: null,
+        [messengerViewHistoryStateKey]: "contacts",
+      },
+      "",
+      window.location.href,
+    );
   };
 
   private readonly handleNicknameChange = async (event: Event): Promise<void> => {
@@ -2477,6 +3231,7 @@ export class MessengerApp extends LitElement {
 
     if (!this.messageStore) {
       this.messagesStatus = "Nickname storage is not configured.";
+      this.isEditingNickname = false;
       return;
     }
 
@@ -2487,6 +3242,8 @@ export class MessengerApp extends LitElement {
         : `Nickname removed for ${username}.`;
     } catch (error) {
       this.messagesStatus = `Nickname could not be saved: ${errorMessage(error)}`;
+    } finally {
+      this.isEditingNickname = false;
     }
   };
 
@@ -2802,6 +3559,40 @@ function readMessengerView(state: unknown): MessengerView | null {
     : null;
 }
 
+function isToastProgress(message: string): boolean {
+  return /^(?:checking token|loading (?:recent|older) messages|synchronizing message history|sending message|queueing message|marking received messages as read|preparing notification previews|checking shared push access|removing relay access before clearing local data)/i.test(
+    message,
+  );
+}
+
+function shouldSuppressToast(message: string): boolean {
+  return (
+    isToastProgress(message) ||
+    /^(?:\d+ messages synchronized\.|token validated and saved\.|saved token validated\.|showing saved messages\.)$/i.test(
+      message,
+    )
+  );
+}
+
+function toastSeverity(message: string): ToastSeverity {
+  if (/message access is unavailable/i.test(message)) return "warning";
+  if (
+    /\b(?:could not|cannot|failed|failure|error|unavailable|denied|blocked|incomplete|uncertain|forbidden|unauthorized|invalid|expired|not sent|not cleared|not configured|unable)\b/i.test(
+      message,
+    )
+  ) {
+    return "error";
+  }
+  if (
+    /\b(?:offline|queued|wait for|enter |connect to|not checked|not supported|warning)\b/i.test(
+      message,
+    )
+  ) {
+    return "warning";
+  }
+  return "info";
+}
+
 function toConversationMessage(message: OutboxMessage): ConversationMessage {
   return {
     id: `outbox:${message.id}`,
@@ -2847,6 +3638,61 @@ function messageReadStatus(message: ConversationMessage): string | null {
   }
   if (message.direction === "sent" && message.read === false) return "Sent";
   return null;
+}
+
+function conversationDeliveryStatus(
+  message: ConversationMessage,
+): string | null {
+  return message.deliveryStatus
+    ? deliveryStatusLabel(message)
+    : messageReadStatus(message);
+}
+
+function nameInitial(name: string): string {
+  return Array.from(name.trim())[0]?.toLocaleUpperCase() ?? "?";
+}
+
+function nameSeededHue(name: string): number {
+  let hash = 0;
+  for (const character of name.trim().toLowerCase()) {
+    hash = Math.imul(hash, 31) + (character.codePointAt(0) ?? 0);
+    hash >>>= 0;
+  }
+  return hash % 360;
+}
+
+function formatShortMessageTimestamp(timestamp: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+
+  const today = new Date();
+  const dateNumber = (value: Date): number =>
+    Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
+  const dayDifference = Math.round(
+    (dateNumber(today) - dateNumber(date)) / 86_400_000,
+  );
+  const isSameDay = (left: Date, right: Date): boolean =>
+    left.getFullYear() === right.getFullYear() &&
+    left.getMonth() === right.getMonth() &&
+    left.getDate() === right.getDate();
+  if (isSameDay(date, today)) {
+    return new Intl.DateTimeFormat(undefined, {
+      timeStyle: "short",
+    }).format(date);
+  }
+  if (dayDifference === 1) return "Yesterday";
+  if (dayDifference > 1 && dayDifference < 7) {
+    return new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(
+      date,
+    );
+  }
+
+  return new Intl.DateTimeFormat(
+    undefined,
+    date.getFullYear() === today.getFullYear()
+      ? { month: "short", day: "numeric" }
+      : { month: "short", day: "numeric", year: "numeric" },
+  ).format(date);
 }
 
 function formatMessageTimestamp(timestamp: string): string {
