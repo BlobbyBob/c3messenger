@@ -3,8 +3,9 @@ import { html, svg, type SVGTemplateResult, type TemplateResult } from "lit";
 export type MessengerIconName =
   | "swirl"
   | "square2"
-  | "square3"
   | "icon-10"
+  | "icon-10-selected"
+  | "diamond"
   | "star"
   | "arrow-left"
   | "box-fairydust";
@@ -41,25 +42,24 @@ export function messengerIcon(name: MessengerIconName): TemplateResult {
             points="0 54.1 27.1 54.1 0 27.1 0 54.1"
           />`,
       );
-    case "square3":
+    case "diamond":
       return createIcon(
         name,
-        "0 0 45.8 43.3",
-        svg`<path
-            fill="currentColor"
-            d="M43.4,2.4v38.6H2.4V2.4H43.4ZM45.8,0H0v43.3h45.8V0H45.8Z"
-          />
-          <polygon
-            fill="currentColor"
-            points="22.9 7.3 26.5 18.3 38 18.3 28.6 25 32.2 36 22.9 29.2 13.6 36 17.1 25 7.8 18.3 19.3 18.3 22.9 7.3"
-          />`,
+        "0 0 54.1 54.1",
+        svg`<polygon
+          fill="currentColor"
+          points="27.05 0 54.1 27.05 27.05 54.1 0 27.05"
+        />`,
       );
     case "icon-10":
+    case "icon-10-selected":
       return createIcon(
         name,
         "0 0 54.7 52",
         svg`<polygon
-            fill="var(--40c3-pale)"
+            fill=${name === "icon-10-selected"
+              ? "var(--40c3-white)"
+              : "var(--40c3-pale)"}
             points="0 26 27.3 52 27.3 0 0 26"
           />
           <polygon

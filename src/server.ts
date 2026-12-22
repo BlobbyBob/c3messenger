@@ -34,12 +34,22 @@ const iconResponse = new Response(
     },
   },
 );
+const logoResponse = new Response(
+  Bun.file(new URL("../40c3-logo.svg", import.meta.url)),
+  {
+    headers: {
+      "Cache-Control": "no-cache",
+      "Content-Type": "image/svg+xml; charset=utf-8",
+    },
+  },
+);
 const appVersion = Bun.env.APP_VERSION || (await createAppVersion());
 const server = Bun.serve({
   routes: {
     "/": homepage,
     "/manifest.webmanifest": manifestResponse,
     "/icon.svg": iconResponse,
+    "/40c3-logo.svg": logoResponse,
     "/version.json": () =>
       Response.json(
         { version: appVersion },
@@ -169,7 +179,12 @@ async function createAppVersion(): Promise<string> {
 
   if (import.meta.url.endsWith(".ts")) {
     const sourceRoot = new URL("../", import.meta.url).pathname;
-    const sourcePaths = ["index.html", "manifest.webmanifest", "icon.svg"];
+    const sourcePaths = [
+      "index.html",
+      "manifest.webmanifest",
+      "icon.svg",
+      "40c3-logo.svg",
+    ];
     for await (const sourcePath of new Bun.Glob("src/**/*").scan({
       cwd: sourceRoot,
     })) {

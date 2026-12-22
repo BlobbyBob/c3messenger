@@ -118,6 +118,38 @@ describe("40C3 Messenger shell", () => {
     );
   });
 
+  it("shows the 40C3 logo in the app header", async () => {
+    const app = document.createElement("messenger-app");
+    document.body.append(app);
+    await app.updateComplete;
+
+    const brand = app.shadowRoot?.querySelector<HTMLAnchorElement>(".brand");
+    const logo = brand?.querySelector<HTMLImageElement>("img");
+    expect(logo).not.toBeNull();
+    expect(logo?.getAttribute("src")).toBe("/40c3-logo.svg");
+    expect(logo?.getAttribute("alt")).toBe("");
+    expect(brand?.getAttribute("aria-label")).toBe("40C3 Messenger");
+    expect(brand?.querySelector("span")?.textContent).toBe("Messenger");
+  });
+
+  it("uses square corners throughout the interface", async () => {
+    const app = document.createElement("messenger-app");
+    document.body.append(app);
+    await app.updateComplete;
+
+    const componentStyles = Array.from(
+      app.shadowRoot?.querySelectorAll("style") ?? [],
+    )
+      .map((style) => style.textContent ?? "")
+      .join("\n");
+    const borderRadii = Array.from(
+      componentStyles.matchAll(/border-radius:\s*([^;]+);/g),
+      (match) => match[1].trim(),
+    );
+    expect(borderRadii.length).toBeGreaterThan(0);
+    expect(borderRadii.every((radius) => radius === "0")).toBe(true);
+  });
+
   it("shows app capability status in a Debug section at the bottom of Settings", async () => {
     const app = document.createElement("messenger-app");
     document.body.append(app);
@@ -802,6 +834,141 @@ describe("40C3 Messenger shell", () => {
     expect(root?.activeElement).toBe(skipLink);
   });
 
+  it("formats recent and event-day timestamps in Contacts and Conversation", async () => {
+    const now = new Date(2027, 0, 4, 12);
+    const restoreSystemTime = freezeSystemTime(now.toISOString());
+    try {
+      const databaseName = `40c3-messenger-time-labels-${crypto.randomUUID()}`;
+      const tokenStore = createBrowserTokenStore({ databaseName });
+      await tokenStore.saveToken("participant-token");
+      const messageStore = createBrowserMessageStore({
+        databaseName: `${databaseName}-messages`,
+      });
+      const draftStore = createBrowserDraftStore({
+        databaseName: `${databaseName}-drafts`,
+      });
+      const timestamp = (
+        year: number,
+        month: number,
+        day: number,
+        hour: number,
+        minute = 0,
+      ) => new Date(year, month, day, hour, minute).toISOString();
+      const conversations = [
+        {
+          peer: "minutes",
+          timestamp: timestamp(2027, 0, 4, 11, 55),
+          expected: "5 minutes ago",
+        },
+        {
+          peer: "hours",
+          timestamp: timestamp(2027, 0, 4, 10),
+          expected: "2 hours ago",
+        },
+        {
+          peer: "exactly-twelve",
+          timestamp: timestamp(2027, 0, 4, 0),
+          expected: "12 hours ago",
+        },
+        {
+          peer: "day-eight",
+          timestamp: timestamp(2027, 0, 3, 23, 59),
+          expected: "Day 8",
+        },
+        {
+          peer: "day-one",
+          timestamp: timestamp(2026, 11, 27, 12),
+          expected: "Day 1",
+        },
+        {
+          peer: "day-minus-one",
+          timestamp: timestamp(2026, 11, 26, 12),
+          expected: "Day -1",
+        },
+        {
+          peer: "day-minus-four",
+          timestamp: timestamp(2026, 11, 23, 12),
+          expected: "Day -4",
+        },
+        {
+          peer: "outside-event",
+          timestamp: timestamp(2026, 11, 22, 12),
+          expected: "2026",
+        },
+      ];
+      const messages = conversations.map(({ peer, timestamp }) => ({
+        ...createMessage(
+          `time-label-${peer}`,
+          peer,
+          "ada",
+          timestamp,
+          "Message",
+          `Message from ${peer}`,
+        ),
+        read: true,
+      }));
+      const transport = createC3Transport({
+        baseUrl: "https://api.c3.test/",
+        fetchImpl: async (input, init) => {
+          const url = requestUrlFromInput(input);
+          if (url.pathname.endsWith("/auth/me/")) {
+            return Response.json({ data: { user: { username: "ada" } } });
+          }
+          if (init?.method === "OPTIONS") {
+            return Response.json({
+              methods: ["GET", "POST", "OPTIONS"],
+              can_send: true,
+            });
+          }
+          if (url.searchParams.get("pageSize") === "1") {
+            return emptyMessageListResponse();
+          }
+          return Response.json({
+            data: messages,
+            pagination: { page_size: 25, page: 1, total: messages.length },
+          });
+        },
+      });
+      const app = document.createElement("messenger-app");
+      app.authenticator = createC3Authenticator(transport);
+      app.messageClient = createC3MessageClient(transport);
+      app.messageStore = messageStore;
+      app.draftStore = draftStore;
+      app.tokenStore = tokenStore;
+      document.body.append(app);
+
+      await waitForText(app, "Message from day-minus-four");
+      await waitForMessageLoadingToFinish(app);
+
+      const root = app.shadowRoot;
+      const timeLabel = (peer: string) =>
+        root
+          ?.querySelector<HTMLTimeElement>(
+            `button[aria-label="Open conversation with ${peer}"] .conversation-time`,
+          )
+          ?.textContent?.trim();
+      for (const { peer, expected } of conversations) {
+        expect(timeLabel(peer)).toContain(expected);
+      }
+
+      root
+        ?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Open conversation with day-minus-four"]',
+        )
+        ?.click();
+      await waitForText(app, "Message from day-minus-four");
+      expect(
+        root
+          ?.querySelector<HTMLTimeElement>(
+            'ul[aria-label="Messages with day-minus-four"] time',
+          )
+          ?.textContent?.trim(),
+      ).toBe("Day -4");
+    } finally {
+      restoreSystemTime();
+    }
+  });
+
   it("shows Contacts, Conversation, and Settings as separate views", async () => {
     const databaseName = `40c3-messenger-views-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({ databaseName });
@@ -937,9 +1104,27 @@ describe("40C3 Messenger shell", () => {
     ).toBe("Read");
     expect(
       contactRow?.querySelector(
-        '.conversation-delivery svg[data-icon="square3"]',
+        '.conversation-delivery svg[data-icon="diamond"]',
       ),
     ).not.toBeNull();
+    expect(
+      contactRow
+        ?.querySelector(
+          '.conversation-delivery svg[data-icon="diamond"] polygon',
+        )
+        ?.getAttribute("points"),
+    ).toBe("27.05 0 54.1 27.05 27.05 54.1 0 27.05");
+    const timeAndDelivery = contactRow?.querySelector(
+      ".conversation-time-and-delivery",
+    );
+    expect(
+      timeAndDelivery?.firstElementChild?.classList.contains("conversation-time"),
+    ).toBe(true);
+    expect(
+      timeAndDelivery?.lastElementChild?.classList.contains(
+        "conversation-delivery",
+      ),
+    ).toBe(true);
     expect(root?.querySelector("textarea[name='body']")).toBeNull();
     expect(root?.querySelector("#api-token")).toBeNull();
 
@@ -1006,6 +1191,11 @@ describe("40C3 Messenger shell", () => {
     await app.updateComplete;
     expect(mainHeading()).toBe("Settings");
     expect(settingsButton?.getAttribute("aria-current")).toBe("page");
+    expect(
+      settingsButton?.querySelector(
+        'svg[data-icon="icon-10-selected"] polygon',
+      )?.getAttribute("fill"),
+    ).toBe("var(--40c3-white)");
     expect(
       root?.querySelector('section[aria-labelledby="push-settings-heading"]'),
     ).not.toBeNull();
@@ -3783,6 +3973,23 @@ function createMessage(
     recipient: { username: recipient },
     read: false,
     has_responded: false,
+  };
+}
+
+function freezeSystemTime(timestamp: string): () => void {
+  const originalDate = globalThis.Date;
+  const frozenTime = originalDate.parse(timestamp);
+  globalThis.Date = new Proxy(originalDate, {
+    construct(target, args) {
+      return Reflect.construct(target, args.length > 0 ? args : [frozenTime]);
+    },
+    get(target, property, receiver) {
+      if (property === "now") return () => frozenTime;
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  return () => {
+    globalThis.Date = originalDate;
   };
 }
 

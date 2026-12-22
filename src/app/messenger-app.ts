@@ -186,7 +186,7 @@ export class MessengerApp extends LitElement {
       margin-block: 1rem;
       padding: 1rem;
       border: 1px solid var(--40c3-green);
-      border-radius: 0.35rem;
+      border-radius: 0;
     }
 
     .app-update h2 {
@@ -200,7 +200,7 @@ export class MessengerApp extends LitElement {
       inset-inline-start: 1rem;
       padding: 0.65rem 0.9rem;
       transform: translateY(-200%);
-      border-radius: 0.25rem;
+      border-radius: 0;
       color: var(--40c3-white);
       background: var(--40c3-ink);
     }
@@ -223,12 +223,22 @@ export class MessengerApp extends LitElement {
     }
 
     .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
       font-family: "Jersey 10", sans-serif;
       font-size: 1.85rem;
       line-height: 1;
       color: inherit;
       text-decoration: none;
       text-transform: uppercase;
+    }
+
+    .brand-logo {
+      display: block;
+      width: 1.75rem;
+      height: 2.3rem;
+      object-fit: contain;
     }
 
     nav {
@@ -283,7 +293,7 @@ export class MessengerApp extends LitElement {
       gap: 0.75rem;
       padding: 0.75rem 0.85rem;
       border: 1px solid var(--40c3-border);
-      border-radius: 0.65rem;
+      border-radius: 0;
       color: var(--40c3-ink);
       background: var(--40c3-white);
       box-shadow: 0 0.25rem 0.9rem rgb(3 18 2 / 12%);
@@ -308,7 +318,7 @@ export class MessengerApp extends LitElement {
       padding: 0;
       place-items: center;
       border: 0;
-      border-radius: 50%;
+      border-radius: 0;
       color: var(--40c3-dark-green);
       background: transparent;
       font-size: 1.15rem;
@@ -395,7 +405,7 @@ export class MessengerApp extends LitElement {
 
     main > section {
       margin-block-start: 1rem;
-      border-radius: 0.75rem;
+      border-radius: 0;
     }
 
     .contacts-toolbar {
@@ -428,7 +438,7 @@ export class MessengerApp extends LitElement {
       min-height: 2.8rem;
       padding-inline: 1rem;
       border-color: var(--40c3-dark-green);
-      border-radius: 999px;
+      border-radius: 0;
       background: var(--40c3-pale);
     }
 
@@ -497,7 +507,7 @@ export class MessengerApp extends LitElement {
       min-height: 2.75rem;
       padding: 0.6rem 0.75rem;
       border: 1px solid var(--40c3-dark-green);
-      border-radius: 0.25rem;
+      border-radius: 0;
       font: inherit;
     }
 
@@ -584,7 +594,7 @@ export class MessengerApp extends LitElement {
       width: 3.25rem;
       height: 3.25rem;
       border: 2px solid var(--40c3-green);
-      border-radius: 50%;
+      border-radius: 0;
       color: var(--40c3-ink);
       background: var(--40c3-pale);
       font-size: 1.25rem;
@@ -621,12 +631,20 @@ export class MessengerApp extends LitElement {
     }
 
     .conversation-meta {
-      display: grid;
-      grid-template-rows: auto minmax(1.2rem, 1fr) auto;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 0.15rem;
       align-self: stretch;
-      justify-items: end;
       min-width: 3.2rem;
       padding-block: 0.1rem;
+    }
+
+    .conversation-time-and-delivery {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
     }
 
     .conversation-time {
@@ -650,10 +668,15 @@ export class MessengerApp extends LitElement {
 
     .conversation-delivery {
       display: grid;
-      width: 1.2rem;
-      height: 1.2rem;
+      width: 0.84rem;
+      height: 0.84rem;
       color: var(--40c3-dark-green);
       place-items: center;
+    }
+
+    .conversation-delivery .messenger-icon {
+      width: 0.84rem;
+      height: 0.84rem;
     }
 
     .messenger-icon {
@@ -770,7 +793,7 @@ export class MessengerApp extends LitElement {
     .conversation-nickname-input {
       min-height: 2.5rem;
       max-width: min(22rem, 55vw);
-      border-radius: 0.5rem;
+      border-radius: 0;
     }
 
     .conversation-messages {
@@ -788,14 +811,14 @@ export class MessengerApp extends LitElement {
       width: fit-content;
       max-width: min(80%, 42rem);
       padding: 0.65rem 0.85rem;
-      border-radius: 1rem 1rem 1rem 0.25rem;
+      border-radius: 0;
       background: var(--40c3-pale);
       overflow-wrap: anywhere;
     }
 
     .conversation-messages li.sent {
       justify-self: end;
-      border-radius: 1rem 1rem 0.25rem 1rem;
+      border-radius: 0;
       color: var(--40c3-ink);
       background: var(--40c3-green);
     }
@@ -825,7 +848,7 @@ export class MessengerApp extends LitElement {
     .conversation-empty,
     .empty-state {
       padding: 1rem;
-      border-radius: 0.6rem;
+      border-radius: 0;
       background: var(--40c3-pale);
     }
 
@@ -842,7 +865,7 @@ export class MessengerApp extends LitElement {
       margin: 0;
       padding: clamp(1rem, 3vw, 1.5rem);
       border: 1px solid var(--40c3-border);
-      border-radius: 0.75rem;
+      border-radius: 0;
       background: var(--40c3-white);
     }
 
@@ -915,7 +938,7 @@ export class MessengerApp extends LitElement {
       padding: 0.7rem 1rem;
       resize: none;
       border-color: var(--40c3-dark-green);
-      border-radius: 1.5rem;
+      border-radius: 0;
       background: var(--40c3-pale);
     }
 
@@ -927,7 +950,7 @@ export class MessengerApp extends LitElement {
       place-items: center;
       justify-self: initial;
       border: 1px solid var(--40c3-dark-green);
-      border-radius: 50%;
+      border-radius: 0;
       background: var(--40c3-green);
     }
 
@@ -958,7 +981,7 @@ export class MessengerApp extends LitElement {
       padding: 0;
       place-items: center;
       border: 1px solid var(--40c3-dark-green);
-      border-radius: 50%;
+      border-radius: 0;
       color: var(--40c3-ink);
       background: var(--40c3-green);
       box-shadow: 0 0.25rem 0.85rem rgb(3 18 2 / 24%);
@@ -987,7 +1010,7 @@ export class MessengerApp extends LitElement {
       margin: 0;
       padding: 1.5rem;
       border: 0;
-      border-radius: 1rem;
+      border-radius: 0;
       background: var(--40c3-white);
       box-shadow: 0 1rem 3rem rgb(0 0 0 / 24%);
     }
@@ -1010,7 +1033,7 @@ export class MessengerApp extends LitElement {
 
     .new-chat-form input {
       width: 100%;
-      border-radius: 0.65rem;
+      border-radius: 0;
     }
 
     .new-chat-actions {
@@ -1672,7 +1695,14 @@ export class MessengerApp extends LitElement {
       <a class="skip-link" href="#main-content">Skip to content</a>
       <div class="shell ${this.currentView === "contacts" ? "contacts-mode" : ""}">
         <header>
-          <a class="brand" href="#main-content">40C3 Messenger</a>
+          <a
+            class="brand"
+            href="#main-content"
+            aria-label="40C3 Messenger"
+          >
+            <img class="brand-logo" src="/40c3-logo.svg" alt="" />
+            <span>Messenger</span>
+          </a>
           <nav aria-label="Primary">
             <button
               type="button"
@@ -1680,7 +1710,11 @@ export class MessengerApp extends LitElement {
               aria-current=${this.currentView === "settings" ? "page" : "false"}
               @click=${this.handleShowSettings}
             >
-              ${messengerIcon("icon-10")}
+              ${messengerIcon(
+                this.currentView === "settings"
+                  ? "icon-10-selected"
+                  : "icon-10",
+              )}
               <span class="sr-only">Settings</span>
             </button>
           </nav>
@@ -1941,36 +1975,40 @@ export class MessengerApp extends LitElement {
                                     class="conversation-meta"
                                     id=${metadataId}
                                   >
-                                    ${latestMessage
-                                      ? html`
-                                          <time
-                                            class="conversation-time"
-                                            datetime=${latestMessage.timestamp}
-                                          >
-                                            ${formatShortMessageTimestamp(
-                                              latestMessage.timestamp,
-                                            )}
-                                          </time>
-                                        `
-                                      : html`<span class="conversation-time"></span>`}
+                                    <span class="conversation-time-and-delivery">
+                                      ${latestMessage
+                                        ? html`
+                                            <time
+                                              class="conversation-time"
+                                              datetime=${latestMessage.timestamp}
+                                            >
+                                              ${formatShortMessageTimestamp(
+                                                latestMessage.timestamp,
+                                              )}
+                                            </time>
+                                          `
+                                        : html`<span class="conversation-time"></span>`}
+                                      ${deliveryStatus && deliveryIcon
+                                        ? html`
+                                            <span
+                                              class="conversation-delivery"
+                                              aria-label=${deliveryStatus}
+                                              title=${deliveryStatus}
+                                            >
+                                              ${messengerIcon(deliveryIcon)}
+                                              <span class="sr-only">
+                                                ${deliveryStatus}
+                                              </span>
+                                            </span>
+                                          `
+                                        : ""}
+                                    </span>
                                     <span
                                       class="unread-indicator"
                                       aria-label="${unreadCount} unread message${unreadCount === 1 ? "" : "s"}"
                                       ?hidden=${unreadCount === 0}
                                     >
                                       ${messengerIcon("star")}
-                                    </span>
-                                    <span
-                                      class="conversation-delivery"
-                                      aria-label=${deliveryStatus ?? ""}
-                                      title=${deliveryStatus ?? ""}
-                                    >
-                                      ${deliveryStatus && deliveryIcon
-                                        ? messengerIcon(deliveryIcon)
-                                        : ""}
-                                      <span class="sr-only">
-                                        ${deliveryStatus ?? ""}
-                                      </span>
                                     </span>
                                   </span>
                                 </button>
@@ -2098,6 +2136,7 @@ export class MessengerApp extends LitElement {
             <h2 id="account-heading">Account</h2>
             <form class="auth-form" @submit=${this.handleSubmit}>
               <label for="api-token">40C3 Bearer token</label>
+              <small>(needs scopes <span>profile,messages</span>)</small>
               <input
                 id="api-token"
                 name="token"
@@ -2148,10 +2187,6 @@ export class MessengerApp extends LitElement {
                   aria-labelledby="app-update-heading"
                 >
                   <h2 id="app-update-heading">A new app version is ready</h2>
-                  <p>
-                    Your Message drafts, saved history, and queued Messages are
-                    saved locally.
-                  </p>
                   <button
                     type="button"
                     aria-label="Reload to update"
@@ -3804,7 +3839,7 @@ function messageStatusIcon(
   }
 
   const status = messageReadStatus(message);
-  if (status === "Read") return "square3";
+  if (status === "Read") return "diamond";
   if (status === "Sent") return "square2";
   return null;
 }
@@ -3866,6 +3901,11 @@ function formatShortMessageTimestamp(timestamp: string): string {
   if (Number.isNaN(date.getTime())) return timestamp;
 
   const today = new Date();
+  const relativeTime = formatRecentMessageTimestamp(date, today);
+  if (relativeTime) return relativeTime;
+  const eventDay = formatEventDay(date);
+  if (eventDay) return eventDay;
+
   const dateNumber = (value: Date): number =>
     Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
   const dayDifference = Math.round(
@@ -3899,10 +3939,47 @@ function formatMessageTimestamp(timestamp: string): string {
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return timestamp;
 
+  const now = new Date();
+  const relativeTime = formatRecentMessageTimestamp(date, now);
+  if (relativeTime) return relativeTime;
+  const eventDay = formatEventDay(date);
+  if (eventDay) return eventDay;
+
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);
+}
+
+function formatRecentMessageTimestamp(date: Date, now: Date): string | null {
+  const elapsedMilliseconds = now.getTime() - date.getTime();
+  if (elapsedMilliseconds < 0 || elapsedMilliseconds > 12 * 60 * 60 * 1000) {
+    return null;
+  }
+
+  const unit = elapsedMilliseconds < 60 * 60 * 1000 ? "minute" : "hour";
+  const amount =
+    unit === "minute"
+      ? Math.max(1, Math.floor(elapsedMilliseconds / 60_000))
+      : Math.floor(elapsedMilliseconds / 3_600_000);
+  return new Intl.RelativeTimeFormat("en", { numeric: "always" }).format(
+    -amount,
+    unit,
+  );
+}
+
+function formatEventDay(date: Date): string | null {
+  const month = date.getMonth();
+  const day = date.getDate();
+  const dayOffset =
+    month === 11 && day >= 23
+      ? day - 27
+      : month === 0 && day <= 3
+        ? day + 4
+        : null;
+  if (dayOffset === null) return null;
+
+  return `Day ${dayOffset < 0 ? dayOffset : dayOffset + 1}`;
 }
 
 function newestFirst(left: CachedMessage, right: CachedMessage): number {
