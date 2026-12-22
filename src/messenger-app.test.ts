@@ -97,6 +97,137 @@ describe("40C3 Messenger shell", () => {
     );
   });
 
+  it("waits for saved account validation before allowing data clearing", async () => {
+    const tokenStore = createBrowserTokenStore({
+      databaseName: `40c3-messenger-clear-init-${crypto.randomUUID()}`,
+    });
+    await tokenStore.saveToken("participant-token");
+
+    let finishAuthentication:
+      | ((result: {
+          username: string;
+          canReadMessages: boolean;
+          canSend: boolean;
+        }) => void)
+      | undefined;
+    let notifyAuthenticationStarted: (() => void) | undefined;
+    const authenticationStarted = new Promise<void>((resolve) => {
+      notifyAuthenticationStarted = resolve;
+    });
+    const authenticationPending = new Promise<{
+      username: string;
+      canReadMessages: boolean;
+      canSend: boolean;
+    }>((resolve) => {
+      finishAuthentication = resolve;
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = {
+      authenticate: async () => {
+        notifyAuthenticationStarted?.();
+        return authenticationPending;
+      },
+    };
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+    await authenticationStarted;
+
+    const clearButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear local data and revoke relay access"]',
+    );
+    expect(clearButton?.disabled).toBe(true);
+
+    finishAuthentication?.({
+      username: "ada",
+      canReadMessages: false,
+      canSend: false,
+    });
+    await waitForText(app, "Signed in as ada");
+
+    expect(
+      app.shadowRoot?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Clear local data and revoke relay access"]',
+      )?.disabled,
+    ).toBe(false);
+  });
+
+  it("does not clear data while a conversation read update is pending", async () => {
+    const databaseName = `40c3-messenger-clear-read-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({
+      databaseName: `${databaseName}-tokens`,
+    });
+    const messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    await tokenStore.saveToken("participant-token");
+    await messageStore.save({
+      messages: [
+        {
+          ...createMessage(
+            "unread-message",
+            "lin",
+            "ada",
+            "2026-12-22T05:00:00Z",
+            "Unread",
+            "Mark me read",
+          ),
+          direction: "received",
+        },
+      ],
+      username: "ada",
+      nicknames: {},
+      page: 1,
+      pageSize: 25,
+      total: 1,
+    });
+
+    let finishReadUpdate: ((updatedCount: number) => void) | undefined;
+    let notifyReadUpdateStarted: (() => void) | undefined;
+    const readUpdateStarted = new Promise<void>((resolve) => {
+      notifyReadUpdateStarted = resolve;
+    });
+    const readUpdatePending = new Promise<number>((resolve) => {
+      finishReadUpdate = resolve;
+    });
+    const app = document.createElement("messenger-app");
+    Object.assign(app, {
+      authenticator: {
+        authenticate: async () => ({
+          username: "ada",
+          canReadMessages: false,
+          canSend: false,
+        }),
+      },
+      tokenStore,
+      messageStore,
+      messageClient: {
+        markMessagesRead: async () => {
+          notifyReadUpdateStarted?.();
+          return readUpdatePending;
+        },
+      },
+    });
+    setNavigatorOnline(false);
+    document.body.append(app);
+    await waitForText(app, "Signed in as ada");
+
+    const openButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open conversation with lin"]',
+    );
+    expect(openButton).not.toBeNull();
+    openButton?.click();
+    await readUpdateStarted;
+
+    const clearButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear local data and revoke relay access"]',
+    );
+    expect(clearButton?.disabled).toBe(true);
+
+    finishReadUpdate?.(1);
+    await waitForText(app, "1 Message marked as read.");
+    expect(clearButton?.disabled).toBe(false);
+  });
+
   it("keeps local data until relay access is revoked, then clears messaging data", async () => {
     const databaseName = `40c3-messenger-clear-data-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({
@@ -172,7 +303,6 @@ describe("40C3 Messenger shell", () => {
         }),
       },
       messageStore,
-      outboxStore,
       draftStore,
       tokenStore,
       notificationPreferencesStore: preferences,
@@ -208,11 +338,11 @@ describe("40C3 Messenger shell", () => {
     });
     const originalConfirm = window.confirm;
     window.confirm = () => true;
-    setNavigatorOnline(false);
 
     try {
       document.body.append(app);
       await waitForText(app, "Signed in as ada");
+      Object.assign(app, { outboxStore });
 
       const clearButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
         'button[aria-label="Clear local data and revoke relay access"]',
@@ -259,7 +389,6 @@ describe("40C3 Messenger shell", () => {
   it("preserves local data after failed or offline relay revocation", async () => {
     const originalConfirm = window.confirm;
     window.confirm = () => true;
-    setNavigatorOnline(false);
 
     try {
       for (const failure of [
@@ -339,7 +468,6 @@ describe("40C3 Messenger shell", () => {
             }),
           },
           messageStore,
-          outboxStore,
           draftStore,
           tokenStore,
           notificationPreferencesStore: preferences,
@@ -373,6 +501,7 @@ describe("40C3 Messenger shell", () => {
         });
         document.body.append(app);
         await waitForText(app, "Signed in as ada");
+        Object.assign(app, { outboxStore });
 
         const clearButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
           'button[aria-label="Clear local data and revoke relay access"]',

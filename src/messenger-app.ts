@@ -84,6 +84,7 @@ export class MessengerApp extends LitElement {
     pushAccessKnown: { state: true },
     pushAccessStatus: { state: true },
     isChangingPushAccess: { state: true },
+    isInitializing: { state: true },
     isClearingData: { state: true },
     clearDataStatus: { state: true },
     notificationPreviewsEnabled: { state: true },
@@ -104,6 +105,7 @@ export class MessengerApp extends LitElement {
     outboxMessages: { state: true },
     activeConversationKey: { state: true },
     readStatus: { state: true },
+    isMarkingMessagesRead: { state: true },
   };
 
   static styles = css`
@@ -399,6 +401,7 @@ export class MessengerApp extends LitElement {
   declare private pushAccessKnown: boolean;
   declare private pushAccessStatus: string;
   declare private isChangingPushAccess: boolean;
+  declare private isInitializing: boolean;
   declare private isClearingData: boolean;
   declare private clearDataStatus: string;
   declare private notificationPreviewsEnabled: boolean;
@@ -419,6 +422,7 @@ export class MessengerApp extends LitElement {
   declare private outboxMessages: OutboxMessage[];
   declare private activeConversationKey: string | null;
   declare private readStatus: string;
+  declare private isMarkingMessagesRead: boolean;
   private activeToken: string | null;
   private historySyncGeneration: number;
   private isFlushingOutbox: boolean;
@@ -448,6 +452,7 @@ export class MessengerApp extends LitElement {
     this.pushAccessKnown = false;
     this.pushAccessStatus = "";
     this.isChangingPushAccess = false;
+    this.isInitializing = true;
     this.isClearingData = false;
     this.clearDataStatus = "";
     this.notificationPreviewsEnabled = false;
@@ -465,6 +470,7 @@ export class MessengerApp extends LitElement {
     this.outboxMessages = [];
     this.activeConversationKey = null;
     this.readStatus = "";
+    this.isMarkingMessagesRead = false;
     this.activeToken = null;
     this.historySyncGeneration = 0;
     this.isFlushingOutbox = false;
@@ -547,7 +553,10 @@ export class MessengerApp extends LitElement {
       }
     }
 
-    if (!this.authenticator || !this.tokenStore) return;
+    if (!this.authenticator || !this.tokenStore) {
+      this.isInitializing = false;
+      return;
+    }
 
     try {
       const token = await this.tokenStore.getToken();
@@ -594,6 +603,7 @@ export class MessengerApp extends LitElement {
       }
     }
     await this.openNotificationConversationFromLocation();
+    this.isInitializing = false;
   }
 
   protected render() {
@@ -682,6 +692,8 @@ export class MessengerApp extends LitElement {
                     <button
                       type="button"
                       aria-label="Back to conversations"
+                      ?disabled=${this.isClearingData ||
+                      this.isMarkingMessagesRead}
                       @click=${this.handleCloseConversation}
                     >
                       Back
@@ -759,6 +771,8 @@ export class MessengerApp extends LitElement {
                                   type="button"
                                   class="conversation-open"
                                   aria-label="Open conversation with ${displayName}"
+                                  ?disabled=${this.isClearingData ||
+                                  this.isMarkingMessagesRead}
                                   @click=${() =>
                                     this.handleOpenConversation(key)}
                                 >
@@ -1104,10 +1118,13 @@ export class MessengerApp extends LitElement {
               type="button"
               aria-label="Clear local data and revoke relay access"
               ?disabled=${this.isClearingData ||
+              this.isInitializing ||
               this.isSending ||
               this.isSubmitting ||
               this.isSynchronizingMessages ||
               this.isLoadingMessages ||
+              this.isMarkingMessagesRead ||
+              this.pwaUpdateApplying ||
               this.isSavingNotificationSettings ||
               this.isChangingPushAccess}
               @click=${this.handleClearData}
@@ -1302,6 +1319,11 @@ export class MessengerApp extends LitElement {
 
   private readonly handleClearData = async (): Promise<void> => {
     if (this.isClearingData) return;
+    if (this.isInitializing) {
+      this.clearDataStatus =
+        "Wait for local data to finish loading before clearing it.";
+      return;
+    }
 
     const tokenStore = this.tokenStore;
     const messageStore = this.messageStore;
@@ -1325,6 +1347,8 @@ export class MessengerApp extends LitElement {
       this.isSending ||
       this.isLoadingMessages ||
       this.isSynchronizingMessages ||
+      this.isMarkingMessagesRead ||
+      this.pwaUpdateApplying ||
       this.isSavingNotificationSettings ||
       this.isChangingPushAccess ||
       this.isFlushingOutbox
@@ -1919,7 +1943,9 @@ export class MessengerApp extends LitElement {
   }
 
   private async markConversationMessagesRead(key: string): Promise<void> {
+    if (this.isClearingData || this.isMarkingMessagesRead) return;
     await this.updateComplete;
+    if (this.isClearingData) return;
     const conversation = this.getConversations().find(
       ({ key: conversationKey }) => conversationKey === key,
     );
@@ -1944,6 +1970,7 @@ export class MessengerApp extends LitElement {
       return;
     }
 
+    this.isMarkingMessagesRead = true;
     this.readStatus = "Marking received Messages as read…";
     try {
       const updatedCount = await this.messageClient.markMessagesRead(
@@ -1984,6 +2011,8 @@ export class MessengerApp extends LitElement {
           : `${updatedCount} of ${messageIds.length} Messages marked as read.`;
     } catch (error) {
       this.readStatus = errorMessage(error);
+    } finally {
+      this.isMarkingMessagesRead = false;
     }
   }
 
