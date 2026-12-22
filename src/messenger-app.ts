@@ -560,7 +560,10 @@ export class MessengerApp extends LitElement {
 
     try {
       const token = await this.tokenStore.getToken();
-      if (!token || this.authResult) return;
+      if (!token || this.authResult) {
+        this.isInitializing = false;
+        return;
+      }
 
       this.activeToken = token;
       let authenticatedOnline = true;

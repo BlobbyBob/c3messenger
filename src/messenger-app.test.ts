@@ -151,6 +151,35 @@ describe("40C3 Messenger shell", () => {
     ).toBe(false);
   });
 
+  it("allows local clearing when no account token is saved", async () => {
+    const app = document.createElement("messenger-app");
+    app.authenticator = {
+      authenticate: async () => ({
+        username: "ada",
+        canReadMessages: false,
+        canSend: false,
+      }),
+    };
+    app.tokenStore = createBrowserTokenStore({
+      databaseName: `40c3-messenger-clear-empty-${crypto.randomUUID()}`,
+    });
+    document.body.append(app);
+    let clearButtonDisabled = true;
+    const deadline = Date.now() + 1_000;
+    while (clearButtonDisabled && Date.now() < deadline) {
+      await app.updateComplete;
+      clearButtonDisabled =
+        app.shadowRoot?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Clear local data and revoke relay access"]',
+        )?.disabled ?? true;
+      if (clearButtonDisabled) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    }
+
+    expect(clearButtonDisabled).toBe(false);
+  });
+
   it("does not clear data while a conversation read update is pending", async () => {
     const databaseName = `40c3-messenger-clear-read-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({
