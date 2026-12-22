@@ -66,6 +66,7 @@ describe("push access settings", () => {
     });
     document.body.append(app);
 
+    await showSettings(app);
     await waitForText(app, "Signed in as ada");
     await waitForText(app, "Push access has not been checked on this device.");
     const settings = app.shadowRoot?.querySelector("#push-settings");
@@ -145,6 +146,7 @@ describe("push access settings", () => {
     });
     document.body.append(app);
 
+    await showSettings(app);
     await waitForText(app, "Signed in as ada");
     const checkButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
       'button[aria-label="Check shared push access"]',
@@ -207,6 +209,7 @@ describe("push access settings", () => {
     });
     document.body.append(app);
 
+    await showSettings(app);
     await waitForText(app, "Signed in as ada");
     const form = app.shadowRoot?.querySelector<HTMLFormElement>(".auth-form");
     const tokenInput =
@@ -264,6 +267,7 @@ describe("push access settings", () => {
     });
     document.body.append(app);
 
+    await showSettings(app);
     await waitForText(app, "Signed in as ada");
     const form = app.shadowRoot?.querySelector<HTMLFormElement>(".auth-form");
     const tokenInput =
@@ -326,6 +330,7 @@ describe("push access settings", () => {
     });
     document.body.append(app);
 
+    await showSettings(app);
     await waitForText(app, "Signed in as ada");
     await waitForText(app, "Push access has not been checked on this device.");
     const checkButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
@@ -350,6 +355,17 @@ describe("push access settings", () => {
     expect(revokedTokens).toEqual(["participant-token"]);
   });
 });
+
+async function showSettings(app: HTMLElement): Promise<void> {
+  const component = app as HTMLElement & { updateComplete: Promise<unknown> };
+  await component.updateComplete;
+  const button = app.shadowRoot?.querySelector<HTMLButtonElement>(
+    'nav[aria-label="Primary"] button[aria-label="Settings"]',
+  );
+  if (!button) throw new Error("Settings navigation is unavailable.");
+  button.click();
+  await component.updateComplete;
+}
 
 describe("browser push enrollment", () => {
   it("persists local consent without storing the API token", async () => {

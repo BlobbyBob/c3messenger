@@ -80,7 +80,7 @@ describe("40C3 Messenger shell", () => {
     expect(applyCount).toBe(1);
   });
 
-  it("provides a semantic message view and a skip link", async () => {
+  it("provides semantic Contacts navigation and a skip link", async () => {
     const app = document.createElement("messenger-app");
     document.body.append(app);
     await app.updateComplete;
@@ -91,7 +91,7 @@ describe("40C3 Messenger shell", () => {
     expect(root?.querySelector("header")).not.toBeNull();
     expect(root?.querySelector('nav[aria-label="Primary"]')).not.toBeNull();
     expect(main?.id).toBe("main-content");
-    expect(main?.querySelector("h1")?.textContent).toBe("Messages");
+    expect(main?.querySelector("h1")?.textContent?.trim()).toBe("Contacts");
     expect(root?.querySelector('a[href="#main-content"]')?.textContent?.trim()).toBe(
       "Skip to content",
     );
@@ -131,6 +131,7 @@ describe("40C3 Messenger shell", () => {
     app.tokenStore = tokenStore;
     document.body.append(app);
     await authenticationStarted;
+    await showView(app, "Settings");
 
     const clearButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
       'button[aria-label="Clear local data and revoke relay access"]',
@@ -164,6 +165,7 @@ describe("40C3 Messenger shell", () => {
       databaseName: `40c3-messenger-clear-empty-${crypto.randomUUID()}`,
     });
     document.body.append(app);
+    await showView(app, "Settings");
     let clearButtonDisabled = true;
     const deadline = Date.now() + 1_000;
     while (clearButtonDisabled && Date.now() < deadline) {
@@ -238,8 +240,10 @@ describe("40C3 Messenger shell", () => {
     });
     setNavigatorOnline(false);
     document.body.append(app);
+    await showView(app, "Settings");
     await waitForText(app, "Signed in as ada");
 
+    await showView(app, "Contacts");
     const openButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
       'button[aria-label="Open conversation with lin"]',
     );
@@ -247,13 +251,18 @@ describe("40C3 Messenger shell", () => {
     openButton?.click();
     await readUpdateStarted;
 
+    await showView(app, "Settings");
     const clearButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
       'button[aria-label="Clear local data and revoke relay access"]',
     );
     expect(clearButton?.disabled).toBe(true);
 
     finishReadUpdate?.(1);
-    await waitForText(app, "1 Message marked as read.");
+    const deadline = Date.now() + 1_000;
+    while (clearButton?.disabled && Date.now() < deadline) {
+      await app.updateComplete;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
     expect(clearButton?.disabled).toBe(false);
   });
 
@@ -370,6 +379,7 @@ describe("40C3 Messenger shell", () => {
 
     try {
       document.body.append(app);
+      await showView(app, "Settings");
       await waitForText(app, "Signed in as ada");
       Object.assign(app, { outboxStore });
 
@@ -529,6 +539,7 @@ describe("40C3 Messenger shell", () => {
           },
         });
         document.body.append(app);
+        await showView(app, "Settings");
         await waitForText(app, "Signed in as ada");
         Object.assign(app, { outboxStore });
 
@@ -632,6 +643,7 @@ describe("40C3 Messenger shell", () => {
     const app = createApp();
     document.body.append(app);
 
+    await showView(app, "Settings");
     await waitForText(app, "Sending: Available");
     await waitForText(app, "Message previews are disabled.");
     const checkbox = app.shadowRoot?.querySelector<HTMLInputElement>(
@@ -652,6 +664,7 @@ describe("40C3 Messenger shell", () => {
 
     const reloadedApp = createApp();
     document.body.append(reloadedApp);
+    await showView(reloadedApp, "Settings");
     await waitForText(reloadedApp, "Message previews are enabled.");
     expect(
       reloadedApp.shadowRoot?.querySelector<HTMLInputElement>(
@@ -706,6 +719,7 @@ describe("40C3 Messenger shell", () => {
     app.notificationPreferencesStore = preferences;
     document.body.append(app);
 
+    await showView(app, "Settings");
     await waitForText(app, "Sending: Available");
     const checkbox = app.shadowRoot?.querySelector<HTMLInputElement>(
       'input[aria-label="Show message previews in notifications"]',
@@ -736,6 +750,264 @@ describe("40C3 Messenger shell", () => {
     skipLink?.focus();
 
     expect(root?.activeElement).toBe(skipLink);
+  });
+
+  it("shows Contacts, Conversation, and Settings as separate views", async () => {
+    const databaseName = `40c3-messenger-views-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    const draftStore = createBrowserDraftStore({
+      databaseName: `${databaseName}-drafts`,
+    });
+    await draftStore.save({
+      recipient: "lin",
+      body: "A draft that survives view changes",
+    });
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        return Response.json({
+          data: [
+            createMessage(
+              "view-message",
+              "ada",
+              "lin",
+              "2026-12-22T06:00:00Z",
+              "A message from Lin",
+              "Recent Lin preview",
+            ),
+          ],
+          pagination: { page_size: 25, page: 1, total: 1 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = messageStore;
+    app.draftStore = draftStore;
+    app.tokenStore = tokenStore;
+    document.body.append(app);
+
+    await waitForText(app, "Recent Lin preview");
+
+    const root = app.shadowRoot;
+    const mainHeading = () => root?.querySelector("main h1")?.textContent?.trim();
+    expect(mainHeading()).toBe("Contacts");
+    expect(
+      root?.querySelector('ul[aria-label="Recent Direct conversations"]'),
+    ).not.toBeNull();
+    expect(
+      root
+        ?.querySelector<HTMLTimeElement>(".conversation-time")
+        ?.getAttribute("datetime"),
+    ).toBe("2026-12-22T06:00:00Z");
+    expect(root?.querySelector("textarea[name='body']")).toBeNull();
+    expect(root?.querySelector("#api-token")).toBeNull();
+
+    root
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with lin"]',
+      )
+      ?.click();
+    await waitForText(app, "A message from Lin");
+    expect(mainHeading()).toBe("Conversation");
+    expect(root?.activeElement).toBe(
+      root?.querySelector('button[aria-label="Back to conversations"]'),
+    );
+    expect(
+      root?.querySelector('ul[aria-label="Messages with lin"]'),
+    ).not.toBeNull();
+    expect(
+      root?.querySelector('ul[aria-label="Recent Direct conversations"]'),
+    ).toBeNull();
+    expect(
+      root
+        ?.querySelector<HTMLTimeElement>(
+          'ul[aria-label="Messages with lin"] time',
+        )
+        ?.getAttribute("datetime"),
+    ).toBe("2026-12-22T06:00:00Z");
+    expect(
+      root?.querySelector<HTMLTextAreaElement>("textarea[name='body']")?.value,
+    ).toBe("A draft that survives view changes");
+    expect(root?.querySelector("#api-token")).toBeNull();
+
+    const settingsButton = Array.from(
+      root?.querySelectorAll<HTMLButtonElement>(
+        'nav[aria-label="Primary"] button',
+      ) ?? [],
+    ).find((button) => button.textContent?.trim() === "Settings");
+    expect(settingsButton).not.toBeUndefined();
+    settingsButton?.click();
+    await app.updateComplete;
+    expect(mainHeading()).toBe("Settings");
+    expect(
+      root?.querySelector('section[aria-labelledby="push-settings-heading"]'),
+    ).not.toBeNull();
+    expect(
+      root?.querySelector('ul[aria-label="Recent Direct conversations"]'),
+    ).toBeNull();
+    expect(root?.querySelector("textarea[name='body']")).toBeNull();
+
+    window.history.back();
+    await waitForText(app, "Conversation");
+    expect(mainHeading()).toBe("Conversation");
+    expect(
+      root?.querySelector<HTMLTextAreaElement>("textarea[name='body']")?.value,
+    ).toBe("A draft that survives view changes");
+    await showView(app, "Settings");
+
+    const contactsButton = Array.from(
+      root?.querySelectorAll<HTMLButtonElement>(
+        'nav[aria-label="Primary"] button',
+      ) ?? [],
+    ).find((button) => button.textContent?.trim() === "Contacts");
+    expect(contactsButton).not.toBeUndefined();
+    contactsButton?.click();
+    await app.updateComplete;
+    expect(mainHeading()).toBe("Contacts");
+    expect(root?.querySelector("#api-token")).toBeNull();
+
+    const search = root?.querySelector<HTMLInputElement>(
+      'input[aria-label="Search Contacts"]',
+    );
+    expect(search).not.toBeNull();
+    if (!search) return;
+    search.value = "not-a-contact";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await app.updateComplete;
+    expect(
+      root?.querySelector('ul[aria-label="Recent Direct conversations"]'),
+    ).toBeNull();
+    expect(root?.textContent).toContain("No Contacts match your search.");
+
+    search.value = "recent";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await app.updateComplete;
+    expect(
+      root?.querySelector('ul[aria-label="Recent Direct conversations"]'),
+    ).not.toBeNull();
+
+    root
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Start a Direct conversation"]',
+      )
+      ?.click();
+    await waitForText(app, "New Direct conversation");
+    expect(mainHeading()).toBe("Conversation");
+    expect(root?.activeElement).toBe(
+      root?.querySelector("#message-recipient"),
+    );
+    expect(
+      root?.querySelector<HTMLTextAreaElement>("textarea[name='body']")?.value,
+    ).toBe("A draft that survives view changes");
+  });
+
+  it("shows a queued outgoing Message in its Conversation", async () => {
+    const databaseName = `40c3-messenger-thread-outbox-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({
+      databaseName: `${databaseName}-tokens`,
+    });
+    const messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    const outboxStore = createBrowserOutboxStore({
+      databaseName: `${databaseName}-outbox`,
+    });
+    await tokenStore.saveToken("participant-token");
+    await messageStore.save({
+      messages: [
+        {
+          ...createMessage(
+            "saved-thread-message",
+            "ada",
+            "lin",
+            "2026-12-22T05:00:00Z",
+            "Earlier",
+            "Earlier Message",
+          ),
+          direction: "sent",
+        },
+      ],
+      username: "ada",
+      nicknames: {},
+      page: 1,
+      pageSize: 25,
+      total: 1,
+    });
+    await outboxStore.enqueue({
+      id: "queued-thread-message",
+      senderUsername: "ada",
+      recipientUsername: "lin",
+      body: "Waiting for a connection",
+      createdAt: "2026-12-22T06:00:00Z",
+      status: "queued",
+      nextAttemptAt: null,
+      attemptId: null,
+      error: null,
+    });
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        return emptyMessageListResponse();
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.messageStore = messageStore;
+    app.outboxStore = outboxStore;
+    app.tokenStore = tokenStore;
+    setNavigatorOnline(false);
+    document.body.append(app);
+
+    await waitForText(app, "Earlier Message");
+    await waitForText(app, "Queued");
+    app.shadowRoot
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with lin"]',
+      )
+      ?.click();
+    await waitForText(app, "Conversation");
+
+    const messages = app.shadowRoot?.querySelector(
+      'ul[aria-label="Messages with lin"]',
+    );
+    expect(messages?.textContent).toContain("Earlier Message");
+    expect(messages?.textContent).toContain("Waiting for a connection");
+    expect(messages?.textContent).toContain("Queued");
+    expect(
+      Array.from(messages?.querySelectorAll("li.sent") ?? []).some((message) =>
+        message.textContent?.includes("Waiting for a connection"),
+      ),
+    ).toBe(true);
   });
 
   it("returns to the conversation list with browser back navigation", async () => {
@@ -896,6 +1168,7 @@ describe("40C3 Messenger shell", () => {
     app.tokenStore = tokenStore;
     document.body.append(app);
     await app.updateComplete;
+    await showView(app, "Settings");
 
     const root = app.shadowRoot;
     const input = root?.querySelector<HTMLInputElement>("#api-token");
@@ -943,6 +1216,7 @@ describe("40C3 Messenger shell", () => {
     });
     document.body.append(app);
     await app.updateComplete;
+    await showView(app, "Settings");
 
     const root = app.shadowRoot;
     const input = root?.querySelector<HTMLInputElement>("#api-token");
@@ -964,6 +1238,7 @@ describe("40C3 Messenger shell", () => {
       "Message access is unavailable.",
     );
     expect(root?.querySelector('a[href="#account-heading"]')).not.toBeNull();
+    await startNewDirectConversation(app);
     expect(
       root?.querySelector<HTMLButtonElement>(".message-form button")?.disabled,
     ).toBe(true);
@@ -999,6 +1274,7 @@ describe("40C3 Messenger shell", () => {
     app.tokenStore = createBrowserTokenStore({ databaseName });
     document.body.append(app);
 
+    await showView(app, "Settings");
     await waitForText(app, "Signed in as ada");
 
     expect(app.shadowRoot?.textContent).toContain("Saved token validated.");
@@ -1462,6 +1738,7 @@ describe("40C3 Messenger shell", () => {
     document.body.append(app);
 
     await waitForText(app, "Synchronizing message history");
+    await showView(app, "Settings");
     const accountForm = app.shadowRoot?.querySelector<HTMLFormElement>(
       "form.auth-form",
     );
@@ -1474,6 +1751,7 @@ describe("40C3 Messenger shell", () => {
     accountForm.dispatchEvent(
       new Event("submit", { bubbles: true, cancelable: true }),
     );
+    await showView(app, "Contacts");
     await waitForText(app, "Bob recent preview");
 
     expect(resolveAdaPageTwo).not.toBeUndefined();
@@ -1496,9 +1774,10 @@ describe("40C3 Messenger shell", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await app.updateComplete;
 
-    expect(app.shadowRoot?.textContent).toContain("Signed in as bob");
     expect(app.shadowRoot?.textContent).toContain("Bob recent preview");
     expect(app.shadowRoot?.textContent).not.toContain("Ada old preview");
+    await showView(app, "Settings");
+    expect(app.shadowRoot?.textContent).toContain("Signed in as bob");
   });
 
   it("marks received Messages as read only after opening a Direct conversation", async () => {
@@ -2445,13 +2724,16 @@ describe("40C3 Messenger shell", () => {
     app.tokenStore = tokenStore;
     document.body.append(app);
 
+    await showView(app, "Settings");
     await waitForText(app, "Sending: Available");
+    await showView(app, "Contacts");
     await waitForMessageLoadingToFinish(app);
     expect(
       app.shadowRoot?.querySelector(
         'ul[aria-label="Recent Direct conversations"]',
       ),
     ).toBeNull();
+    await startNewDirectConversation(app);
 
     const root = app.shadowRoot;
     const recipient = root?.querySelector<HTMLInputElement>(
@@ -2471,6 +2753,9 @@ describe("40C3 Messenger shell", () => {
     body.value = "Hello Lin";
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await waitForText(app, "Message sent to lin.");
+    expect(
+      root?.querySelector('ul[aria-label="Messages with lin"]'),
+    ).not.toBeNull();
 
     expect(sentPayload).toEqual({
       recipient_username: "lin",
@@ -2478,16 +2763,16 @@ describe("40C3 Messenger shell", () => {
       body: "Hello Lin",
     });
     expect(sentAuthorizations).toEqual(["Bearer participant-token"]);
+    expect(root?.querySelector<HTMLOptionElement>(
+      "#contact-suggestions option",
+    )?.value).toBe("lin");
+    await showView(app, "Contacts");
     expect(
       root?.querySelector(
         'ul[aria-label="Recent Direct conversations"] > li > h3',
       )?.textContent?.trim(),
     ).toBe("lin");
     expect(root?.textContent).toContain("Hello Lin");
-    expect(
-      root?.querySelector<HTMLOptionElement>("#contact-suggestions option")
-        ?.value,
-    ).toBe("lin");
 
     app.remove();
     const reloadedApp = document.createElement("messenger-app");
@@ -2560,7 +2845,9 @@ describe("40C3 Messenger shell", () => {
 
     const firstPage = createApp();
     document.body.append(firstPage);
+    await showView(firstPage, "Settings");
     await waitForText(firstPage, "Sending: Available");
+    await showView(firstPage, "Contacts");
     await waitForMessageLoadingToFinish(firstPage);
     firstPage.remove();
 
@@ -2568,6 +2855,7 @@ describe("40C3 Messenger shell", () => {
     setNavigatorOnline(false);
     const offlinePage = createApp();
     document.body.append(offlinePage);
+    await startNewDirectConversation(offlinePage);
     await waitForText(offlinePage, "Compose a Message");
 
     const recipient = offlinePage.shadowRoot?.querySelector<HTMLInputElement>(
@@ -2599,6 +2887,7 @@ describe("40C3 Messenger shell", () => {
 
     const resumedPage = createApp();
     document.body.append(resumedPage);
+    await startNewDirectConversation(resumedPage);
     await waitForText(resumedPage, "Compose a Message");
     const restoredRecipient =
       resumedPage.shadowRoot?.querySelector<HTMLInputElement>(
@@ -2648,6 +2937,14 @@ describe("40C3 Messenger shell", () => {
     online = true;
     setNavigatorOnline(true);
     window.dispatchEvent(new Event("online"));
+    const contact = await waitForSelector<HTMLLIElement>(
+      reloadedPage,
+      'ul[aria-label="Recent Direct conversations"] > li',
+    );
+    expect(contact.querySelector("h3")?.textContent?.trim()).toBe("lin");
+    contact.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open conversation with lin"]',
+    )?.click();
     await waitForText(reloadedPage, "Message sent to lin.");
     expect(sendCount).toBe(1);
     await expect(
@@ -2658,6 +2955,7 @@ describe("40C3 Messenger shell", () => {
     expect(reloadedPage.shadowRoot?.textContent).toContain(
       "A Message composed offline",
     );
+    await showView(reloadedPage, "Contacts");
     expect(
       reloadedPage.shadowRoot?.querySelector(
         'ul[aria-label="Recent Direct conversations"] > li > h3',
@@ -2703,7 +3001,9 @@ describe("40C3 Messenger shell", () => {
 
     const onlinePage = createApp();
     document.body.append(onlinePage);
+    await showView(onlinePage, "Settings");
     await waitForText(onlinePage, "Sending: Available");
+    await showView(onlinePage, "Contacts");
     await waitForMessageLoadingToFinish(onlinePage);
     onlinePage.remove();
 
@@ -2711,6 +3011,7 @@ describe("40C3 Messenger shell", () => {
     setNavigatorOnline(false);
     const offlinePage = createApp();
     document.body.append(offlinePage);
+    await startNewDirectConversation(offlinePage);
     await waitForText(offlinePage, "Compose a Message");
     const recipient = offlinePage.shadowRoot?.querySelector<HTMLInputElement>(
       'input[name="recipient_username"]',
@@ -2756,6 +3057,18 @@ describe("40C3 Messenger shell", () => {
         'ul[aria-label="Recent Direct conversations"]',
       ),
     ).toBeNull();
+    const openFailedConversation =
+      reloadedPage.shadowRoot?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with lin"]',
+      );
+    expect(openFailedConversation).not.toBeNull();
+    openFailedConversation?.click();
+    await waitForText(reloadedPage, "Conversation");
+    const thread = reloadedPage.shadowRoot?.querySelector(
+      'ul[aria-label="Messages with lin"]',
+    );
+    expect(thread?.textContent).toContain("A Message rejected after reload");
+    expect(thread?.textContent).toContain("Not sent.");
     await expect(
       createBrowserOutboxStore({
         databaseName: `${databaseName}-outbox`,
@@ -2819,8 +3132,11 @@ describe("40C3 Messenger shell", () => {
 
     const app = createApp();
     document.body.append(app);
+    await showView(app, "Settings");
     await waitForText(app, "Sending: Available");
+    await showView(app, "Contacts");
     await waitForMessageLoadingToFinish(app);
+    await startNewDirectConversation(app);
     const recipient = app.shadowRoot?.querySelector<HTMLInputElement>(
       'input[name="recipient_username"]',
     );
@@ -2924,8 +3240,11 @@ describe("40C3 Messenger shell", () => {
       app.tokenStore = tokenStore;
       document.body.append(app);
 
+      await showView(app, "Settings");
       await waitForText(app, "Sending: Available");
+      await showView(app, "Contacts");
       await waitForMessageLoadingToFinish(app);
+      await startNewDirectConversation(app);
       const root = app.shadowRoot;
       const recipient = root?.querySelector<HTMLInputElement>(
         'input[name="recipient_username"]',
@@ -3000,8 +3319,11 @@ describe("40C3 Messenger shell", () => {
     app.tokenStore = tokenStore;
     document.body.append(app);
 
+    await showView(app, "Settings");
     await waitForText(app, "Sending: Available");
+    await showView(app, "Contacts");
     await waitForMessageLoadingToFinish(app);
+    await startNewDirectConversation(app);
     const root = app.shadowRoot;
     const recipient = root?.querySelector<HTMLInputElement>(
       'input[name="recipient_username"]',
@@ -3012,20 +3334,10 @@ describe("40C3 Messenger shell", () => {
     const messageForm = root?.querySelector<HTMLFormElement>(
       "form.message-form",
     );
-    const accountInput = root?.querySelector<HTMLInputElement>("#api-token");
-    const accountForm = root?.querySelector<HTMLFormElement>("form.auth-form");
-    const connect = root?.querySelector<HTMLButtonElement>(
-      "form.auth-form button",
-    );
     expect(recipient).not.toBeNull();
     expect(body).not.toBeNull();
     expect(messageForm).not.toBeNull();
-    expect(accountInput).not.toBeNull();
-    expect(accountForm).not.toBeNull();
-    expect(connect).not.toBeNull();
-    if (!recipient || !body || !messageForm || !accountInput || !accountForm) {
-      return;
-    }
+    if (!recipient || !body || !messageForm) return;
 
     recipient.value = "lin";
     body.value = "Hello Lin";
@@ -3033,6 +3345,16 @@ describe("40C3 Messenger shell", () => {
       new Event("submit", { bubbles: true, cancelable: true }),
     );
     await waitForText(app, "Sending Message…");
+    await showView(app, "Settings");
+    const accountInput = root?.querySelector<HTMLInputElement>("#api-token");
+    const accountForm = root?.querySelector<HTMLFormElement>("form.auth-form");
+    const connect = root?.querySelector<HTMLButtonElement>(
+      "form.auth-form button",
+    );
+    expect(accountInput).not.toBeNull();
+    expect(accountForm).not.toBeNull();
+    expect(connect).not.toBeNull();
+    if (!accountInput || !accountForm) return;
     const accountChangeWasDisabled =
       accountInput.disabled && Boolean(connect?.disabled);
 
@@ -3061,16 +3383,23 @@ describe("40C3 Messenger shell", () => {
         { status: 201 },
       ),
     );
+    await showView(app, "Contacts");
+    const contact = await waitForSelector<HTMLLIElement>(
+      app,
+      'ul[aria-label="Recent Direct conversations"] > li',
+    );
+    const openButton = contact.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open conversation with lin"]',
+    );
+    expect(openButton).not.toBeNull();
+    openButton?.click();
+    await app.updateComplete;
     await waitForText(app, "Message sent to lin.");
+    await showView(app, "Settings");
 
     expect(accountChangeWasDisabled).toBe(true);
     expect(authenticationTokens).toEqual(["Bearer ada-token"]);
     expect(root?.textContent).toContain("Signed in as ada");
-    expect(
-      root?.querySelector(
-        'ul[aria-label="Recent Direct conversations"] > li > h3',
-      )?.textContent?.trim(),
-    ).toBe("lin");
   });
 });
 
@@ -3095,8 +3424,49 @@ function createMessage(
   };
 }
 
+type TestMessengerApp = HTMLElement & { updateComplete: Promise<unknown> };
+
+async function showView(
+  app: TestMessengerApp,
+  view: "Contacts" | "Settings",
+): Promise<void> {
+  await app.updateComplete;
+  const button = app.shadowRoot?.querySelector<HTMLButtonElement>(
+    `nav[aria-label="Primary"] button[aria-label="${view}"]`,
+  );
+  if (!button) throw new Error(`${view} navigation is unavailable.`);
+  button.click();
+  await app.updateComplete;
+}
+
+async function startNewDirectConversation(
+  app: TestMessengerApp,
+): Promise<void> {
+  await showView(app, "Contacts");
+  const button = app.shadowRoot?.querySelector<HTMLButtonElement>(
+    'button[aria-label="Start a Direct conversation"]',
+  );
+  if (!button) throw new Error("Starting a Direct conversation is unavailable.");
+  button.click();
+  await app.updateComplete;
+}
+
+async function waitForSelector<T extends Element>(
+  app: TestMessengerApp,
+  selector: string,
+): Promise<T> {
+  const deadline = Date.now() + 1_000;
+  while (Date.now() < deadline) {
+    await app.updateComplete;
+    const element = app.shadowRoot?.querySelector<T>(selector);
+    if (element) return element;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`Timed out waiting for selector "${selector}".`);
+}
+
 async function waitForText(
-  app: HTMLElement & { updateComplete: Promise<unknown> },
+  app: TestMessengerApp,
   text: string,
 ): Promise<void> {
   const deadline = Date.now() + 1_000;
@@ -3129,7 +3499,7 @@ async function waitForDraft(
 }
 
 async function waitForMessageLoadingToFinish(
-  app: HTMLElement & { updateComplete: Promise<unknown> },
+  app: TestMessengerApp,
 ): Promise<void> {
   const deadline = Date.now() + 1_000;
   while (Date.now() < deadline) {
