@@ -69,15 +69,16 @@ describe("40C3 Messenger shell", () => {
     expect(root?.querySelector(".pwa-message")).toBeNull();
     expect(root?.querySelector(".toast")).not.toBeNull();
     expect(
-      root?.querySelector('button[aria-label="Reload to update"]'),
+      root?.querySelector('button[aria-label="Update Now"]'),
     ).toBeNull();
 
     await showView(app, "Settings");
     expect(root?.querySelector("p[role='status']")).toBeNull();
     const updateButton = root?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Reload to update"]',
+      'button[aria-label="Update Now"]',
     );
     expect(updateButton).not.toBeNull();
+    expect(updateButton?.textContent?.trim()).toBe("Update Now");
     expect(applyCount).toBe(0);
     updateButton?.click();
     restoreDraft?.({ recipient: "lin", body: "A saved draft" });
@@ -1304,6 +1305,19 @@ describe("40C3 Messenger shell", () => {
             "Earlier Message",
           ),
           direction: "sent",
+          read: false,
+        },
+        {
+          ...createMessage(
+            "read-thread-message",
+            "ada",
+            "lin",
+            "2026-12-22T05:30:00Z",
+            "Read",
+            "Read Message",
+          ),
+          direction: "sent",
+          read: true,
         },
       ],
       username: "ada",
@@ -1348,7 +1362,7 @@ describe("40C3 Messenger shell", () => {
     setNavigatorOnline(false);
     document.body.append(app);
 
-    await waitForText(app, "Earlier Message");
+    await waitForText(app, "Read Message");
     await waitForText(app, "Queued");
     app.shadowRoot
       ?.querySelector<HTMLButtonElement>(
@@ -1361,11 +1375,27 @@ describe("40C3 Messenger shell", () => {
       'ul[aria-label="Messages with lin"]',
     );
     expect(messages?.textContent).toContain("Earlier Message");
+    expect(messages?.textContent).toContain("Read Message");
     expect(messages?.textContent).toContain("Waiting for a connection");
     expect(messages?.textContent).toContain("Queued");
+    const readMessage = Array.from(
+      messages?.querySelectorAll<HTMLLIElement>("li.sent") ?? [],
+    ).find((message) => message.textContent?.includes("Read Message"));
+    const timeAndStatus = readMessage?.querySelector(".message-time-status");
+    expect(timeAndStatus?.firstElementChild?.tagName).toBe("TIME");
+    expect(
+      timeAndStatus?.lastElementChild?.classList.contains(
+        "delivery-status-icon",
+      ),
+    ).toBe(true);
+    expect(
+      timeAndStatus?.querySelector(
+        '.delivery-status-icon svg[data-icon="diamond"]',
+      ),
+    ).not.toBeNull();
     expect(
       messages?.querySelector(
-        'li.sent .delivery-status svg[data-icon="swirl"]',
+        'li.sent .message-time-status .delivery-status-icon svg[data-icon="swirl"]',
       ),
     ).not.toBeNull();
     const queuedMessage = Array.from(

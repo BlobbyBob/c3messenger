@@ -689,11 +689,16 @@ export class MessengerApp extends LitElement {
 
     .delivery-status-icon {
       display: inline-grid;
-      width: 1.1rem;
-      height: 1.1rem;
+      width: 0.84rem;
+      height: 0.84rem;
       color: currentColor;
       place-items: center;
       vertical-align: middle;
+    }
+
+    .delivery-status-icon .messenger-icon {
+      width: 0.84rem;
+      height: 0.84rem;
     }
 
     .delivery-status-detail {
@@ -828,9 +833,16 @@ export class MessengerApp extends LitElement {
       color: inherit;
     }
 
+    .conversation-messages .message-time-status {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.25rem;
+      margin-block-start: 0.35rem;
+    }
+
     .conversation-messages time {
       display: block;
-      margin-block-start: 0.35rem;
       color: var(--40c3-dark-green);
       font-size: 0.75rem;
       text-align: end;
@@ -1893,10 +1905,13 @@ export class MessengerApp extends LitElement {
                                     ? html`<p><strong>${message.subject}</strong></p>`
                                     : ""}
                                   <p>${message.body}</p>
-                                  ${renderMessageStatus(message)}
-                                  <time datetime=${message.timestamp}>
-                                    ${formatMessageTimestamp(message.timestamp)}
-                                  </time>
+                                  ${renderMessageStatus(message, "details")}
+                                  <div class="message-time-status">
+                                    <time datetime=${message.timestamp}>
+                                      ${formatMessageTimestamp(message.timestamp)}
+                                    </time>
+                                    ${renderMessageStatus(message, "inline")}
+                                  </div>
                                 </li>
                               `,
                             )}
@@ -2189,7 +2204,7 @@ export class MessengerApp extends LitElement {
                   <h2 id="app-update-heading">A new app version is ready</h2>
                   <button
                     type="button"
-                    aria-label="Reload to update"
+                    aria-label="Update Now"
                     ?disabled=${this.isSending ||
                     this.isSubmitting ||
                     this.isSynchronizingMessages ||
@@ -2197,7 +2212,7 @@ export class MessengerApp extends LitElement {
                     this.pwaUpdateApplying}
                     @click=${this.handleApplyPwaUpdate}
                   >
-                    Reload to update
+                    Update Now
                   </button>
                 </section>
               `
@@ -3844,7 +3859,10 @@ function messageStatusIcon(
   return null;
 }
 
-function renderMessageStatus(message: ConversationMessage) {
+function renderMessageStatus(
+  message: ConversationMessage,
+  placement: "block" | "details" | "inline" = "block",
+) {
   const label = message.deliveryStatus
     ? deliveryStatusLabel(message)
     : messageReadStatus(message);
@@ -3852,6 +3870,7 @@ function renderMessageStatus(message: ConversationMessage) {
 
   const icon = messageStatusIcon(message);
   if (!icon) {
+    if (placement === "inline") return "";
     return html`<p class="delivery-status">${label}</p>`;
   }
 
@@ -3859,20 +3878,29 @@ function renderMessageStatus(message: ConversationMessage) {
     message.deliveryStatus === "uncertain" ||
     message.deliveryStatus === "rate-limited" ||
     message.deliveryStatus === "failed";
+  if (placement === "inline") {
+    return hasDeliveryDetail ? "" : renderDeliveryStatusIcon(label, icon);
+  }
+  if (placement === "details" && !hasDeliveryDetail) return "";
+
   return html`<p class="delivery-status">
-    <span
-      class="delivery-status-icon"
-      role="img"
-      aria-label=${label}
-      title=${label}
-    >
-      ${messengerIcon(icon)}
-      <span class="sr-only">${label}</span>
-    </span>
+    ${renderDeliveryStatusIcon(label, icon)}
     ${hasDeliveryDetail
       ? html`<span class="delivery-status-detail" aria-hidden="true">${label}</span>`
       : ""}
   </p>`;
+}
+
+function renderDeliveryStatusIcon(label: string, icon: MessengerIconName) {
+  return html`<span
+    class="delivery-status-icon"
+    role="img"
+    aria-label=${label}
+    title=${label}
+  >
+    ${messengerIcon(icon)}
+    <span class="sr-only">${label}</span>
+  </span>`;
 }
 
 function messageReadStatus(message: ConversationMessage): string | null {
