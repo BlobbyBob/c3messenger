@@ -526,7 +526,7 @@ export const messengerAppStyles = css`
 
     .unread-indicator {
       display: grid;
-      align-self: center;
+      padding-right: 1.3rem;
       width: 1.1rem;
       height: 1.1rem;
       color: var(--40c3-dark-green);
