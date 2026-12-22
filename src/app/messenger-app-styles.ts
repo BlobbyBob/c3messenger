@@ -267,15 +267,13 @@ export const messengerAppStyles = css`
     }
 
     main > section,
-    .outgoing-messages-section,
     .contacts-toolbar {
       padding: clamp(1rem, 3vw, 1.5rem);
       border: 1px solid var(--40c3-border);
       background: var(--40c3-white);
     }
 
-    main > section,
-    .outgoing-messages-section {
+    main > section {
       margin-block-start: 1rem;
       border-radius: 0;
     }
@@ -506,7 +504,7 @@ export const messengerAppStyles = css`
       display: flex;
       flex-direction: column;
       align-items: flex-end;
-      justify-content: center;
+      justify-content: flex-start;
       gap: 0.15rem;
       align-self: stretch;
       min-width: 3.2rem;

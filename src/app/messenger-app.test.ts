@@ -1421,8 +1421,22 @@ describe("40C3 Messenger shell", () => {
     setNavigatorOnline(false);
     document.body.append(app);
 
-    await waitForText(app, "Read Message");
+    await waitForText(app, "Waiting for a connection");
     await waitForText(app, "Queued");
+    const contactRow = app.shadowRoot?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Open conversation with lin"]',
+    );
+    expect(
+      contactRow?.querySelector(".conversation-preview")?.textContent?.trim(),
+    ).toBe("You: Waiting for a connection");
+    expect(
+      contactRow?.querySelector(
+        '.conversation-delivery svg[data-icon="swirl"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      app.shadowRoot?.querySelector(".outgoing-messages-section"),
+    ).toBeNull();
     app.shadowRoot
       ?.querySelector<HTMLButtonElement>(
         'button[aria-label="Open conversation with lin"]',
@@ -3681,22 +3695,25 @@ describe("40C3 Messenger shell", () => {
     );
     await showView(reloadedPage, "Contacts");
 
-    expect(
-      reloadedPage.shadowRoot?.querySelector(
-        'ul[aria-label="Outgoing Messages"]',
-      )?.textContent,
-    ).toContain("A Message rejected after reload");
-    expect(
-      reloadedPage.shadowRoot?.querySelector(
-        'ul[aria-label="Recent Direct conversations"]',
-      ),
-    ).toBeNull();
-    const openFailedConversation =
+    const failedContact =
       reloadedPage.shadowRoot?.querySelector<HTMLButtonElement>(
         'button[aria-label="Open conversation with lin"]',
       );
-    expect(openFailedConversation).not.toBeNull();
-    openFailedConversation?.click();
+    expect(
+      failedContact
+        ?.querySelector(".conversation-preview")
+        ?.textContent?.trim(),
+    ).toBe("You: A Message rejected after reload");
+    expect(
+      failedContact?.querySelector(
+        '.conversation-delivery svg[data-icon="swirl"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      reloadedPage.shadowRoot?.querySelector(".outgoing-messages-section"),
+    ).toBeNull();
+    expect(failedContact).not.toBeNull();
+    failedContact?.click();
     await waitForText(reloadedPage, "Conversation");
     const thread = reloadedPage.shadowRoot?.querySelector(
       'ul[aria-label="Messages with lin"]',

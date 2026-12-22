@@ -708,18 +708,17 @@ export class MessengerApp extends LitElement {
   }
 
   protected render() {
+    const pendingMessages = this.getPendingOutboxMessages();
     const contacts = groupConversations(
       this.messageCache,
       this.authResult?.username ?? null,
+      pendingMessages,
     );
     const conversations = groupConversations(
       this.messageCache,
       this.authResult?.username ?? null,
-      this.currentView === "conversation"
-        ? this.getPendingOutboxMessages()
-        : [],
+      this.currentView === "conversation" ? pendingMessages : [],
     );
-    const queuedMessages = this.getPendingOutboxMessages();
     const activeConversation =
       conversations.find(({ key }) => key === this.activeConversationKey) ??
       null;
@@ -800,7 +799,6 @@ export class MessengerApp extends LitElement {
             ? html`
                 <messenger-contacts-view
                   .conversations=${contacts}
-                  .queuedMessages=${queuedMessages}
                   .hasAuthResult=${Boolean(this.authResult)}
                   .messagesStatus=${this.messagesStatus}
                   .contactSearch=${this.contactSearch}

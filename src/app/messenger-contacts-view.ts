@@ -1,12 +1,9 @@
 import { LitElement, html } from "lit";
-import type { OutboxMessage } from "../storage/outbox-store";
 import {
   conversationDeliveryStatus,
   formatShortMessageTimestamp,
   messageStatusIcon,
   nameInitial,
-  renderMessageStatus,
-  toConversationMessage,
   type DirectConversation,
 } from "./messenger-model";
 import { messengerIcon } from "./messenger-icons";
@@ -15,7 +12,6 @@ import { dispatchMessengerEvent } from "./messenger-events";
 export class MessengerContactsView extends LitElement {
   static properties = {
     conversations: { attribute: false },
-    queuedMessages: { attribute: false },
     hasAuthResult: { type: Boolean },
     messagesStatus: { type: String },
     contactSearch: { type: String },
@@ -27,7 +23,6 @@ export class MessengerContactsView extends LitElement {
   };
 
   declare conversations: DirectConversation[];
-  declare queuedMessages: OutboxMessage[];
   declare hasAuthResult: boolean;
   declare messagesStatus: string;
   declare contactSearch: string;
@@ -40,7 +35,6 @@ export class MessengerContactsView extends LitElement {
   constructor() {
     super();
     this.conversations = [];
-    this.queuedMessages = [];
     this.hasAuthResult = false;
     this.messagesStatus = "";
     this.contactSearch = "";
@@ -236,38 +230,6 @@ export class MessengerContactsView extends LitElement {
             : ""}
         </div>
       </section>
-      ${this.queuedMessages.length > 0
-        ? html`
-            <section
-              class="outgoing-messages-section"
-              aria-labelledby="outgoing-heading"
-            >
-              <h2 id="outgoing-heading">Outgoing Messages</h2>
-              <ul aria-label="Outgoing Messages">
-                ${this.queuedMessages.map(
-                  (message) => html`
-                    <li>
-                      <p><strong>To ${message.recipientUsername}</strong></p>
-                      <p>${message.body}</p>
-                      ${renderMessageStatus(toConversationMessage(message))}
-                      <button
-                        type="button"
-                        aria-label="Open conversation with ${message.recipientUsername}"
-                        @click=${() =>
-                          this.emit(
-                            "open-conversation",
-                            `peer:${message.recipientUsername}`,
-                          )}
-                      >
-                        Open conversation
-                      </button>
-                    </li>
-                  `,
-                )}
-              </ul>
-            </section>
-          `
-        : ""}
     `;
   }
 }
