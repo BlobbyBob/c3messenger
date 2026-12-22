@@ -97,6 +97,26 @@ describe("40C3 Messenger shell", () => {
     );
   });
 
+  it("shows app capability status in a Debug section at the bottom of Settings", async () => {
+    const app = document.createElement("messenger-app");
+    document.body.append(app);
+    await app.updateComplete;
+
+    const root = app.shadowRoot;
+    expect(root?.querySelector(".pwa-status")).toBeNull();
+
+    await showView(app, "Settings");
+
+    const debugSection = root?.querySelector(
+      ".settings-grid > section:last-child",
+    );
+    expect(debugSection?.querySelector("h2")?.textContent?.trim()).toBe(
+      "Debug",
+    );
+    expect(debugSection?.classList.contains("pwa-status")).toBe(true);
+    expect(debugSection?.textContent).toContain("App mode:");
+  });
+
   it("waits for saved account validation before allowing data clearing", async () => {
     const tokenStore = createBrowserTokenStore({
       databaseName: `40c3-messenger-clear-init-${crypto.randomUUID()}`,

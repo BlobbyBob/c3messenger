@@ -896,28 +896,6 @@ export class MessengerApp extends LitElement {
             </button>
           </nav>
         </header>
-        <section class="pwa-status" aria-label="App capabilities">
-          <p>
-            App mode: ${this.pwaCapabilities.installed
-              ? "standalone"
-              : "browser"}.
-            Service worker: ${this.pwaCapabilities.serviceWorkerSupported
-              ? "available"
-              : "unavailable"}.
-            Notifications: ${this.pwaCapabilities.notificationsSupported
-              ? "available"
-              : "unavailable"}.
-            Push: ${this.pwaCapabilities.pushSupported
-              ? "available"
-              : "unavailable"}.
-          </p>
-          ${this.pwaCapabilities.iosHomeScreenInstallRequired
-            ? html`<p>
-                Install to the Home Screen on iOS/iPadOS 16.4 or newer to enable
-                push notifications.
-              </p>`
-            : ""}
-        </section>
         ${this.pwaStatus
           ? html`<p class="pwa-message" role="status">${this.pwaStatus}</p>`
           : ""}
@@ -1506,6 +1484,29 @@ export class MessengerApp extends LitElement {
             <p role="status" aria-live="polite" aria-atomic="true">
               ${this.clearDataStatus}
             </p>
+          </section>
+          <section class="pwa-status" aria-labelledby="debug-heading">
+            <h2 id="debug-heading">Debug</h2>
+            <p>
+              App mode: ${this.pwaCapabilities.installed
+                ? "standalone"
+                : "browser"}.
+              Service worker: ${this.pwaCapabilities.serviceWorkerSupported
+                ? "available"
+                : "unavailable"}.
+              Notifications: ${this.pwaCapabilities.notificationsSupported
+                ? "available"
+                : "unavailable"}.
+              Push: ${this.pwaCapabilities.pushSupported
+                ? "available"
+                : "unavailable"}.
+            </p>
+            ${this.pwaCapabilities.iosHomeScreenInstallRequired
+              ? html`<p>
+                  Install to the Home Screen on iOS/iPadOS 16.4 or newer to
+                  enable push notifications.
+                </p>`
+              : ""}
           </section>
           </div>
             `
