@@ -26,6 +26,7 @@ export interface CachedMessage extends C3Message {
 export interface MessageStore {
   load(): Promise<MessageCache>;
   save(cache: MessageCache): Promise<void>;
+  clear(): Promise<void>;
 }
 
 export interface BrowserMessageStoreOptions {
@@ -106,6 +107,21 @@ export function createBrowserMessageStore({
         };
         transaction.onabort = () => {
           reject(transaction.error ?? new Error("Could not save cached messages."));
+        };
+      });
+    },
+
+    async clear() {
+      const db = await database;
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(objectStoreName, "readwrite");
+        transaction.objectStore(objectStoreName).delete(cacheKey);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => {
+          reject(transaction.error ?? new Error("Could not clear cached messages."));
+        };
+        transaction.onabort = () => {
+          reject(transaction.error ?? new Error("Could not clear cached messages."));
         };
       });
     },

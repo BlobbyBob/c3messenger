@@ -97,6 +97,318 @@ describe("40C3 Messenger shell", () => {
     );
   });
 
+  it("keeps local data until relay access is revoked, then clears messaging data", async () => {
+    const databaseName = `40c3-messenger-clear-data-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({
+      databaseName: `${databaseName}-tokens`,
+    });
+    const messageStore = createBrowserMessageStore({
+      databaseName: `${databaseName}-messages`,
+    });
+    const outboxStore = createBrowserOutboxStore({
+      databaseName: `${databaseName}-outbox`,
+    });
+    const draftStore = createBrowserDraftStore({
+      databaseName: `${databaseName}-drafts`,
+    });
+    const preferences = createBrowserPushNotificationPreferencesStore({
+      databaseName: `${databaseName}-notifications`,
+    });
+    await tokenStore.saveToken("participant-token");
+    await messageStore.save({
+      messages: [
+        {
+          ...createMessage(
+            "saved-message",
+            "lin",
+            "ada",
+            "2026-12-22T05:00:00Z",
+            "Saved",
+            "Private history",
+          ),
+          direction: "received",
+        },
+      ],
+      username: "ada",
+      nicknames: { lin: "Lin" },
+      page: 1,
+      pageSize: 25,
+      total: 1,
+    });
+    await outboxStore.enqueue({
+      id: "queued-message",
+      senderUsername: "ada",
+      recipientUsername: "lin",
+      body: "Waiting to send",
+      createdAt: "2026-12-22T05:00:00Z",
+      status: "queued",
+      nextAttemptAt: null,
+      attemptId: null,
+      error: null,
+    });
+    await draftStore.save({ recipient: "lin", body: "Draft text" });
+    await preferences.setPreviewsEnabled(true);
+    await preferences.saveMessageCursor("ada", {
+      timestamp: Date.parse("2026-12-22T05:00:00Z"),
+      messageIds: ["saved-message"],
+    });
+
+    let finishRevocation: (() => void) | undefined;
+    let notifyRevocationStarted: (() => void) | undefined;
+    const revocationStarted = new Promise<void>((resolve) => {
+      notifyRevocationStarted = resolve;
+    });
+    const revocationPending = new Promise<void>((resolve) => {
+      finishRevocation = resolve;
+    });
+    const revokedTokens: string[] = [];
+    const app = document.createElement("messenger-app");
+    Object.assign(app, {
+      authenticator: {
+        authenticate: async () => ({
+          username: "ada",
+          canReadMessages: false,
+          canSend: false,
+        }),
+      },
+      messageStore,
+      outboxStore,
+      draftStore,
+      tokenStore,
+      notificationPreferencesStore: preferences,
+      pushAccessClient: {
+        hasLocalConsent: async () => false,
+        getState: async () => ({
+          enabled: true,
+          deviceCount: 1,
+          localConsent: false,
+        }),
+        checkState: async () => ({
+          enabled: true,
+          deviceCount: 1,
+          localConsent: true,
+        }),
+        enable: async () => ({
+          enabled: true,
+          deviceCount: 1,
+          localConsent: true,
+        }),
+        replaceToken: async () => ({
+          enabled: true,
+          deviceCount: 1,
+          localConsent: true,
+        }),
+        revoke: async (token: string) => {
+          revokedTokens.push(token);
+          notifyRevocationStarted?.();
+          await revocationPending;
+          return { enabled: false, deviceCount: 0, localConsent: false };
+        },
+      },
+    });
+    const originalConfirm = window.confirm;
+    window.confirm = () => true;
+    setNavigatorOnline(false);
+
+    try {
+      document.body.append(app);
+      await waitForText(app, "Signed in as ada");
+
+      const clearButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Clear local data and revoke relay access"]',
+      );
+      expect(clearButton).not.toBeNull();
+      if (!clearButton) return;
+
+      clearButton.click();
+      await revocationStarted;
+
+      expect(revokedTokens).toEqual(["participant-token"]);
+      await expect(tokenStore.getToken()).resolves.toBe("participant-token");
+      await expect(messageStore.load()).resolves.toMatchObject({
+        messages: [{ id: "saved-message" }],
+        nicknames: { lin: "Lin" },
+      });
+      await expect(outboxStore.list()).resolves.toHaveLength(1);
+      await expect(draftStore.load()).resolves.toEqual({
+        recipient: "lin",
+        body: "Draft text",
+      });
+      await expect(preferences.getPreviewsEnabled()).resolves.toBe(true);
+
+      finishRevocation?.();
+      await waitForText(app, "Local messaging data and relay access were cleared.");
+
+      await expect(tokenStore.getToken()).resolves.toBeNull();
+      await expect(messageStore.load()).resolves.toMatchObject({
+        messages: [],
+        nicknames: {},
+      });
+      await expect(outboxStore.list()).resolves.toEqual([]);
+      await expect(draftStore.load()).resolves.toEqual({
+        recipient: "",
+        body: "",
+      });
+      await expect(preferences.getPreviewsEnabled()).resolves.toBe(false);
+      await expect(preferences.getMessageCursor("ada")).resolves.toBeNull();
+    } finally {
+      window.confirm = originalConfirm;
+    }
+  });
+
+  it("preserves local data after failed or offline relay revocation", async () => {
+    const originalConfirm = window.confirm;
+    window.confirm = () => true;
+    setNavigatorOnline(false);
+
+    try {
+      for (const failure of [
+        { message: "The relay request failed (HTTP 503)." },
+        { message: "Failed to fetch" },
+        {
+          message: "The relay still has active subscriptions.",
+          response: {
+            enabled: true,
+            deviceCount: 1,
+            localConsent: false,
+          },
+        },
+      ]) {
+        const databaseName = `40c3-messenger-clear-failure-${crypto.randomUUID()}`;
+        const tokenStore = createBrowserTokenStore({
+          databaseName: `${databaseName}-tokens`,
+        });
+        const messageStore = createBrowserMessageStore({
+          databaseName: `${databaseName}-messages`,
+        });
+        const outboxStore = createBrowserOutboxStore({
+          databaseName: `${databaseName}-outbox`,
+        });
+        const draftStore = createBrowserDraftStore({
+          databaseName: `${databaseName}-drafts`,
+        });
+        const preferences = createBrowserPushNotificationPreferencesStore({
+          databaseName: `${databaseName}-notifications`,
+        });
+        await tokenStore.saveToken("participant-token");
+        await messageStore.save({
+          messages: [
+            {
+              ...createMessage(
+                "saved-message",
+                "lin",
+                "ada",
+                "2026-12-22T05:00:00Z",
+                "Saved",
+                "Private history",
+              ),
+              direction: "received",
+            },
+          ],
+          username: "ada",
+          nicknames: { lin: "Lin" },
+          page: 1,
+          pageSize: 25,
+          total: 1,
+        });
+        await outboxStore.enqueue({
+          id: "queued-message",
+          senderUsername: "ada",
+          recipientUsername: "lin",
+          body: "Waiting to send",
+          createdAt: "2026-12-22T05:00:00Z",
+          status: "queued",
+          nextAttemptAt: null,
+          attemptId: null,
+          error: null,
+        });
+        await draftStore.save({ recipient: "lin", body: "Draft text" });
+        await preferences.setPreviewsEnabled(true);
+        await preferences.saveMessageCursor("ada", {
+          timestamp: Date.parse("2026-12-22T05:00:00Z"),
+          messageIds: ["saved-message"],
+        });
+
+        const app = document.createElement("messenger-app");
+        Object.assign(app, {
+          authenticator: {
+            authenticate: async () => ({
+              username: "ada",
+              canReadMessages: false,
+              canSend: false,
+            }),
+          },
+          messageStore,
+          outboxStore,
+          draftStore,
+          tokenStore,
+          notificationPreferencesStore: preferences,
+          pushAccessClient: {
+            hasLocalConsent: async () => false,
+            getState: async () => ({
+              enabled: true,
+              deviceCount: 1,
+              localConsent: false,
+            }),
+            checkState: async () => ({
+              enabled: true,
+              deviceCount: 1,
+              localConsent: true,
+            }),
+            enable: async () => ({
+              enabled: true,
+              deviceCount: 1,
+              localConsent: true,
+            }),
+            replaceToken: async () => ({
+              enabled: true,
+              deviceCount: 1,
+              localConsent: true,
+            }),
+            revoke: async () => {
+              if (failure.response) return failure.response;
+              throw new Error(failure.message);
+            },
+          },
+        });
+        document.body.append(app);
+        await waitForText(app, "Signed in as ada");
+
+        const clearButton = app.shadowRoot?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Clear local data and revoke relay access"]',
+        );
+        expect(clearButton).not.toBeNull();
+        if (!clearButton) return;
+        clearButton.click();
+        await waitForText(
+          app,
+          `Local messaging data was not cleared because relay access could not be removed: ${failure.message}`,
+        );
+
+        await expect(tokenStore.getToken()).resolves.toBe("participant-token");
+        await expect(messageStore.load()).resolves.toMatchObject({
+          messages: [{ id: "saved-message" }],
+          nicknames: { lin: "Lin" },
+        });
+        await expect(outboxStore.list()).resolves.toMatchObject([
+          { id: "queued-message", body: "Waiting to send" },
+        ]);
+        await expect(draftStore.load()).resolves.toEqual({
+          recipient: "lin",
+          body: "Draft text",
+        });
+        await expect(preferences.getPreviewsEnabled()).resolves.toBe(true);
+        await expect(preferences.getMessageCursor("ada")).resolves.toEqual({
+          timestamp: Date.parse("2026-12-22T05:00:00Z"),
+          messageIds: ["saved-message"],
+        });
+        app.remove();
+      }
+    } finally {
+      window.confirm = originalConfirm;
+    }
+  });
+
   it("lets a participant enable previews and persists the setting across reloads", async () => {
     const databaseName = `40c3-messenger-preview-setting-test-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({ databaseName });

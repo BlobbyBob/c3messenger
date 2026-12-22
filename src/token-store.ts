@@ -12,6 +12,7 @@ export interface TokenStore {
   saveToken(token: string): Promise<void>;
   getAuthResult(token: string): Promise<C3AuthResult | null>;
   saveAuthResult(token: string, result: C3AuthResult): Promise<void>;
+  clear(): Promise<void>;
 }
 
 export interface BrowserTokenStoreOptions {
@@ -168,6 +169,23 @@ export function createBrowserTokenStore({
         };
         transaction.onabort = () => {
           reject(transaction.error ?? new Error("Could not save the API token."));
+        };
+      });
+    },
+
+    async clear() {
+      const db = await database;
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(objectStoreName, "readwrite");
+        const store = transaction.objectStore(objectStoreName);
+        store.delete(tokenKey);
+        store.delete(authResultKey);
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => {
+          reject(transaction.error ?? new Error("Could not clear the API token."));
+        };
+        transaction.onabort = () => {
+          reject(transaction.error ?? new Error("Could not clear the API token."));
         };
       });
     },

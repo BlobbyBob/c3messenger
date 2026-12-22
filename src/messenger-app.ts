@@ -84,6 +84,8 @@ export class MessengerApp extends LitElement {
     pushAccessKnown: { state: true },
     pushAccessStatus: { state: true },
     isChangingPushAccess: { state: true },
+    isClearingData: { state: true },
+    clearDataStatus: { state: true },
     notificationPreviewsEnabled: { state: true },
     notificationSettingsStatus: { state: true },
     isSavingNotificationSettings: { state: true },
@@ -397,6 +399,8 @@ export class MessengerApp extends LitElement {
   declare private pushAccessKnown: boolean;
   declare private pushAccessStatus: string;
   declare private isChangingPushAccess: boolean;
+  declare private isClearingData: boolean;
+  declare private clearDataStatus: string;
   declare private notificationPreviewsEnabled: boolean;
   declare private notificationSettingsStatus: string;
   declare private isSavingNotificationSettings: boolean;
@@ -444,6 +448,8 @@ export class MessengerApp extends LitElement {
     this.pushAccessKnown = false;
     this.pushAccessStatus = "";
     this.isChangingPushAccess = false;
+    this.isClearingData = false;
+    this.clearDataStatus = "";
     this.notificationPreviewsEnabled = false;
     this.notificationSettingsStatus = "";
     this.isSavingNotificationSettings = false;
@@ -655,6 +661,7 @@ export class MessengerApp extends LitElement {
                   ?disabled=${this.isSending ||
                   this.isSubmitting ||
                   this.isSynchronizingMessages ||
+                  this.isClearingData ||
                   this.pwaUpdateApplying}
                   @click=${this.handleApplyPwaUpdate}
                 >
@@ -787,6 +794,7 @@ export class MessengerApp extends LitElement {
                                         aria-label="Nickname for ${username}"
                                         data-peer=${username}
                                         .value=${nickname}
+                                        ?disabled=${this.isClearingData}
                                         @change=${this.handleNicknameChange}
                                       />
                                     </label>
@@ -806,7 +814,8 @@ export class MessengerApp extends LitElement {
                       type="button"
                       aria-label="Load older messages"
                       ?disabled=${this.isLoadingMessages ||
-                      this.isSynchronizingMessages}
+                      this.isSynchronizingMessages ||
+                      this.isClearingData}
                       @click=${this.handleLoadOlder}
                     >
                       ${this.isSynchronizingMessages
@@ -823,7 +832,8 @@ export class MessengerApp extends LitElement {
                       type="button"
                       aria-label="Refresh messages"
                       ?disabled=${this.isLoadingMessages ||
-                      this.isSynchronizingMessages}
+                      this.isSynchronizingMessages ||
+                      this.isClearingData}
                       @click=${this.handleRefreshMessages}
                     >
                       Refresh messages
@@ -881,7 +891,9 @@ export class MessengerApp extends LitElement {
                       required
                       .value=${this.draft.recipient}
                       @input=${this.handleDraftInput}
-                      ?disabled=${this.isSending || this.pwaUpdateApplying}
+                      ?disabled=${this.isSending ||
+                      this.isClearingData ||
+                      this.pwaUpdateApplying}
                     />
                     <datalist id="contact-suggestions">
                       ${conversations.map(
@@ -899,14 +911,18 @@ export class MessengerApp extends LitElement {
                       required
                       .value=${this.draft.body}
                       @input=${this.handleDraftInput}
-                      ?disabled=${this.isSending || this.pwaUpdateApplying}
+                      ?disabled=${this.isSending ||
+                      this.isClearingData ||
+                      this.pwaUpdateApplying}
                     ></textarea>
                     ${this.draftStatus
                       ? html`<p role="alert">${this.draftStatus}</p>`
                       : ""}
                     <button
                       type="submit"
-                      ?disabled=${this.isSending || !this.authResult.canSend}
+                      ?disabled=${this.isSending ||
+                      this.isClearingData ||
+                      !this.authResult.canSend}
                     >
                       ${this.isSending ? "Sending…" : "Send message"}
                     </button>
@@ -931,11 +947,15 @@ export class MessengerApp extends LitElement {
                 autocomplete="new-password"
                 spellcheck="false"
                 required
-                ?disabled=${this.isSubmitting || this.isSending}
+                ?disabled=${this.isSubmitting ||
+                this.isSending ||
+                this.isClearingData}
               />
               <button
                 type="submit"
-                ?disabled=${this.isSubmitting || this.isSending}
+                ?disabled=${this.isSubmitting ||
+                this.isSending ||
+                this.isClearingData}
               >
                 ${this.isSubmitting ? "Checking token…" : "Connect"}
               </button>
@@ -991,6 +1011,7 @@ export class MessengerApp extends LitElement {
                 .checked=${this.notificationPreviewsEnabled}
                 ?disabled=${!this.notificationPreferencesStore ||
                 this.isSavingNotificationSettings ||
+                this.isClearingData ||
                 (!this.notificationPreviewsEnabled &&
                   (!this.activeToken ||
                     !this.authResult?.canReadMessages ||
@@ -1023,7 +1044,8 @@ export class MessengerApp extends LitElement {
                         <button
                           type="button"
                           aria-label="Check shared push access"
-                          ?disabled=${this.isChangingPushAccess}
+                          ?disabled=${this.isChangingPushAccess ||
+                          this.isClearingData}
                           @click=${this.handleCheckPushAccess}
                         >
                           ${this.isChangingPushAccess
@@ -1037,7 +1059,8 @@ export class MessengerApp extends LitElement {
                     <button
                       type="button"
                       aria-label="Turn off push notifications"
-                      ?disabled=${this.isChangingPushAccess}
+                      ?disabled=${this.isChangingPushAccess ||
+                      this.isClearingData}
                       @click=${this.handleDisablePush}
                     >
                       Turn off push notifications
@@ -1050,7 +1073,8 @@ export class MessengerApp extends LitElement {
                     <button
                       type="button"
                       aria-label="Send access token to server for push notifications"
-                      ?disabled=${this.isChangingPushAccess}
+                      ?disabled=${this.isChangingPushAccess ||
+                      this.isClearingData}
                       @click=${this.handleEnablePush}
                     >
                       ${this.isChangingPushAccess
@@ -1067,6 +1091,35 @@ export class MessengerApp extends LitElement {
                 `
               : html`<p>Connect an account to manage push notifications.</p>`}
           </section>
+          <section aria-labelledby="clear-data-heading">
+            <h2 id="clear-data-heading">Clear local and relay data</h2>
+            <p>
+              This permanently deletes this device's saved API token, Message
+              history, Contacts and nicknames, drafts, queued Messages, and
+              notification preferences. If a token is saved, relay access is
+              removed first. Local data is kept if that removal cannot be
+              confirmed.
+            </p>
+            <button
+              type="button"
+              aria-label="Clear local data and revoke relay access"
+              ?disabled=${this.isClearingData ||
+              this.isSending ||
+              this.isSubmitting ||
+              this.isSynchronizingMessages ||
+              this.isLoadingMessages ||
+              this.isSavingNotificationSettings ||
+              this.isChangingPushAccess}
+              @click=${this.handleClearData}
+            >
+              ${this.isClearingData
+                ? "Removing relay access before clearing local data…"
+                : "Clear local and relay data"}
+            </button>
+            <p role="status" aria-live="polite" aria-atomic="true">
+              ${this.clearDataStatus}
+            </p>
+          </section>
         </main>
       </div>
     `;
@@ -1074,6 +1127,7 @@ export class MessengerApp extends LitElement {
 
   private readonly handleSubmit = async (event: Event): Promise<void> => {
     event.preventDefault();
+    if (this.isClearingData) return;
     if (this.isSending) {
       this.statusMessage = "Wait for the Message send to finish before changing accounts.";
       return;
@@ -1159,6 +1213,7 @@ export class MessengerApp extends LitElement {
   private readonly handleNotificationPreviewsChange = async (
     event: Event,
   ): Promise<void> => {
+    if (this.isClearingData) return;
     const preferenceStore = this.notificationPreferencesStore;
     if (!preferenceStore) {
       this.notificationSettingsStatus =
@@ -1245,12 +1300,123 @@ export class MessengerApp extends LitElement {
     );
   };
 
+  private readonly handleClearData = async (): Promise<void> => {
+    if (this.isClearingData) return;
+
+    const tokenStore = this.tokenStore;
+    const messageStore = this.messageStore;
+    const outboxStore = this.outboxStore;
+    const draftStore = this.draftStore;
+    const notificationPreferencesStore = this.notificationPreferencesStore;
+    if (
+      !tokenStore ||
+      !messageStore ||
+      !outboxStore ||
+      !draftStore ||
+      !notificationPreferencesStore
+    ) {
+      this.clearDataStatus =
+        "Local messaging data could not be cleared because storage is unavailable.";
+      return;
+    }
+
+    if (
+      this.isSubmitting ||
+      this.isSending ||
+      this.isLoadingMessages ||
+      this.isSynchronizingMessages ||
+      this.isSavingNotificationSettings ||
+      this.isChangingPushAccess ||
+      this.isFlushingOutbox
+    ) {
+      this.clearDataStatus =
+        "Finish current account, Message, or notification activity before clearing data.";
+      return;
+    }
+
+    if (
+      !window.confirm(
+        "Clear this device's saved API token, Message history, Contacts and nicknames, drafts, queued Messages, and notification preferences? If relay access is enabled, it will be removed everywhere first.",
+      )
+    ) {
+      return;
+    }
+
+    this.isClearingData = true;
+    this.pushAccessRefreshGeneration += 1;
+    this.clearDataStatus = "Removing relay access before clearing local data…";
+    let token: string | null = null;
+    let tokenWasRead = false;
+    let relayRemovalConfirmed = false;
+
+    try {
+      await this.draftReady;
+      await this.draftSaveQueue;
+      token = await tokenStore.getToken();
+      tokenWasRead = true;
+      if (token) {
+        if (!this.pushAccessClient) {
+          throw new Error("The push relay client is unavailable.");
+        }
+        const relayState = await this.pushAccessClient.revoke(token);
+        if (relayState.enabled || relayState.deviceCount > 0) {
+          throw new Error("The relay still has active subscriptions.");
+        }
+      }
+      relayRemovalConfirmed = true;
+
+      await Promise.all([
+        tokenStore.clear(),
+        messageStore.clear(),
+        outboxStore.clear(),
+        draftStore.clear(),
+        notificationPreferencesStore.clear(),
+      ]);
+
+      this.cancelHistorySync();
+      this.activeToken = null;
+      this.authResult = null;
+      this.statusMessage = "Enter your 40C3 API token to check access.";
+      this.messageCache = createEmptyMessageCache();
+      this.messagesStatus = "Connect to load recent Messages.";
+      this.canRetryMessages = false;
+      this.sendStatus = "";
+      this.draft = { recipient: "", body: "" };
+      this.draftChanged = false;
+      this.draftSaveError = null;
+      this.draftLoadError = null;
+      this.outboxMessages = [];
+      this.activeConversationKey = null;
+      this.readStatus = "";
+      this.pushAccessState = {
+        enabled: false,
+        deviceCount: 0,
+        localConsent: false,
+      };
+      this.pushAccessKnown = false;
+      this.pushAccessStatus = "";
+      this.notificationPreviewsEnabled = false;
+      this.notificationSettingsStatus = "Message previews are disabled.";
+      this.clearDataStatus = token
+        ? "Local messaging data and relay access were cleared."
+        : "Local messaging data was cleared.";
+    } catch (error) {
+      this.clearDataStatus = !tokenWasRead
+        ? `Local messaging data was not cleared because the saved API token could not be checked: ${errorMessage(error)}`
+        : relayRemovalConfirmed
+          ? `Relay access was removed, but local messaging data could not be fully cleared: ${errorMessage(error)}`
+          : `Local messaging data was not cleared because relay access could not be removed: ${errorMessage(error)}`;
+    } finally {
+      this.isClearingData = false;
+    }
+  };
+
   private async performPushAccessAction(
     action: () => Promise<PushAccessState>,
     errorPrefix: string,
     pendingStatus = "",
   ): Promise<void> {
-    if (this.isChangingPushAccess) return;
+    if (this.isChangingPushAccess || this.isClearingData) return;
     this.isChangingPushAccess = true;
     this.pushAccessRefreshGeneration += 1;
     this.pushAccessStatus = pendingStatus;
@@ -1266,6 +1432,7 @@ export class MessengerApp extends LitElement {
   }
 
   private async refreshPushAccess(token: string): Promise<void> {
+    if (this.isClearingData) return;
     const generation = ++this.pushAccessRefreshGeneration;
     if (!this.pushAccessClient) {
       this.pushAccessKnown = false;
@@ -1317,6 +1484,7 @@ export class MessengerApp extends LitElement {
   }
 
   private readonly handleDraftInput = (event: Event): void => {
+    if (this.isClearingData) return;
     const form = (event.currentTarget as HTMLElement).closest("form");
     const recipient = form?.querySelector<HTMLInputElement>(
       "#message-recipient",
@@ -1417,6 +1585,7 @@ export class MessengerApp extends LitElement {
 
   private readonly handleSendMessage = async (event: Event): Promise<void> => {
     event.preventDefault();
+    if (this.isClearingData) return;
     const form = event.currentTarget as HTMLFormElement;
     const recipient = form
       .querySelector<HTMLInputElement>("#message-recipient")
@@ -1537,6 +1706,7 @@ export class MessengerApp extends LitElement {
     if (
       !this.outboxStore ||
       !window.navigator.onLine ||
+      this.isClearingData ||
       this.isSending ||
       this.isFlushingOutbox
     ) {
@@ -1863,6 +2033,7 @@ export class MessengerApp extends LitElement {
   };
 
   private readonly handleNicknameChange = async (event: Event): Promise<void> => {
+    if (this.isClearingData) return;
     const input = event.currentTarget as HTMLInputElement;
     const username = input.dataset.peer;
     if (!username) return;

@@ -19,6 +19,7 @@ export interface PushNotificationPreferencesStore {
     username: string,
     cursor: MessageNotificationCursor,
   ): Promise<void>;
+  clear(): Promise<void>;
 }
 
 export interface BrowserPushNotificationPreferencesStoreOptions {
@@ -78,6 +79,29 @@ export function createBrowserPushNotificationPreferencesStore({
         messageCursorKey(username),
         { timestamp: cursor.timestamp, messageIds: [...cursor.messageIds] },
         "Could not save the notification cursor.",
+      );
+    },
+
+    clear() {
+      return database.then(
+        (db) =>
+          new Promise<void>((resolve, reject) => {
+            const transaction = db.transaction(objectStoreName, "readwrite");
+            transaction.objectStore(objectStoreName).clear();
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = () => {
+              reject(
+                transaction.error ??
+                  new Error("Could not clear notification preferences."),
+              );
+            };
+            transaction.onabort = () => {
+              reject(
+                transaction.error ??
+                  new Error("Could not clear notification preferences."),
+              );
+            };
+          }),
       );
     },
   };

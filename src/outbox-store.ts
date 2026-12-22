@@ -29,6 +29,7 @@ export interface OutboxMessage {
 export interface MessageOutbox {
   list(): Promise<OutboxMessage[]>;
   enqueue(message: OutboxMessage): Promise<void>;
+  clear(): Promise<void>;
   claim(
     id: string,
     now: number,
@@ -110,6 +111,25 @@ export function createBrowserOutboxStore({
         transaction.onabort = () => {
           reject(
             transaction.error ?? new Error("Could not queue the Message."),
+          );
+        };
+      });
+    },
+
+    async clear() {
+      const db = await database;
+      await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(objectStoreName, "readwrite");
+        transaction.objectStore(objectStoreName).clear();
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => {
+          reject(
+            transaction.error ?? new Error("Could not clear the Message outbox."),
+          );
+        };
+        transaction.onabort = () => {
+          reject(
+            transaction.error ?? new Error("Could not clear the Message outbox."),
           );
         };
       });
