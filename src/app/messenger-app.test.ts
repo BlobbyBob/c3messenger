@@ -879,6 +879,11 @@ describe("40C3 Messenger shell", () => {
         'nav[aria-label="Primary"] button[aria-label="Settings"]',
       ),
     ).not.toBeNull();
+    expect(
+      root?.querySelector(
+        'nav[aria-label="Primary"] button[aria-label="Settings"] svg[data-icon="icon-10"]',
+      ),
+    ).not.toBeNull();
     await waitForMessageLoadingToFinish(app);
     expect(notificationMessages(app)).not.toContain(
       "2 Messages synchronized.",
@@ -898,8 +903,6 @@ describe("40C3 Messenger shell", () => {
     expect(
       contactRow?.querySelector(".conversation-avatar")?.textContent?.trim(),
     ).toBe("L");
-    const avatarHue = contactRow?.style.getPropertyValue("--avatar-hue");
-    expect(avatarHue).toMatch(/^\d+$/);
     expect(
       contactRow?.querySelector(".conversation-preview")?.textContent?.trim(),
     ).toBe("You: Recent Lin preview");
@@ -907,8 +910,23 @@ describe("40C3 Messenger shell", () => {
       contactRow?.querySelector(".unread-indicator")?.getAttribute("aria-label"),
     ).toBe("1 unread message");
     expect(
+      contactRow?.querySelector(
+        '.unread-indicator svg[data-icon="star"]',
+      ),
+    ).not.toBeNull();
+    expect(
       contactRow?.querySelector(".conversation-delivery")?.textContent?.trim(),
     ).toBe("Read");
+    expect(
+      contactRow
+        ?.querySelector(".conversation-delivery")
+        ?.getAttribute("aria-label"),
+    ).toBe("Read");
+    expect(
+      contactRow?.querySelector(
+        '.conversation-delivery svg[data-icon="square3"]',
+      ),
+    ).not.toBeNull();
     expect(root?.querySelector("textarea[name='body']")).toBeNull();
     expect(root?.querySelector("#api-token")).toBeNull();
 
@@ -922,6 +940,11 @@ describe("40C3 Messenger shell", () => {
     expect(root?.activeElement).toBe(
       root?.querySelector('button[aria-label="Back to conversations"]'),
     );
+    expect(
+      root?.querySelector(
+        'button[aria-label="Back to conversations"] svg[data-icon="arrow-left"]',
+      ),
+    ).not.toBeNull();
     expect(
       root?.querySelector('ul[aria-label="Messages with lin"]'),
     ).not.toBeNull();
@@ -938,6 +961,11 @@ describe("40C3 Messenger shell", () => {
     expect(
       root?.querySelector<HTMLTextAreaElement>("textarea[name='body']")?.value,
     ).toBe("A draft that survives view changes");
+    expect(
+      root?.querySelector(
+        'button[aria-label="Send message"] svg[data-icon="box-fairydust"]',
+      ),
+    ).not.toBeNull();
     expect(root?.querySelector("#composer-heading")).toBeNull();
     expect(
       root?.querySelector<HTMLInputElement>("#message-recipient")?.type,
@@ -1016,11 +1044,6 @@ describe("40C3 Messenger shell", () => {
     expect(
       root?.querySelector('ul[aria-label="Recent Direct conversations"]'),
     ).not.toBeNull();
-    expect(
-      root
-        ?.querySelector<HTMLButtonElement>(".conversation-open")
-        ?.style.getPropertyValue("--avatar-hue"),
-    ).toBe(avatarHue);
 
     root
       ?.querySelector<HTMLButtonElement>(
@@ -1137,6 +1160,26 @@ describe("40C3 Messenger shell", () => {
     expect(messages?.textContent).toContain("Earlier Message");
     expect(messages?.textContent).toContain("Waiting for a connection");
     expect(messages?.textContent).toContain("Queued");
+    expect(
+      messages?.querySelector(
+        'li.sent .delivery-status svg[data-icon="swirl"]',
+      ),
+    ).not.toBeNull();
+    const queuedMessage = Array.from(
+      messages?.querySelectorAll<HTMLLIElement>("li.sent") ?? [],
+    ).find((message) =>
+      message.textContent?.includes("Waiting for a connection"),
+    );
+    expect(
+      queuedMessage
+        ?.querySelector(".delivery-status-icon")
+        ?.getAttribute("aria-label"),
+    ).toBe("Queued");
+    expect(
+      Array.from(messages?.querySelectorAll("li.sent") ?? []).some((message) =>
+        message.querySelector('svg[data-icon="square2"]'),
+      ),
+    ).toBe(true);
     expect(
       Array.from(messages?.querySelectorAll("li.sent") ?? []).some((message) =>
         message.textContent?.includes("Waiting for a connection"),

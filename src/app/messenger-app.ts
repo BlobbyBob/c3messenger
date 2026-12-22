@@ -23,6 +23,10 @@ import {
   type OutboxMessage,
   type OutboxMessageStatus,
 } from "../storage/outbox-store";
+import {
+  messengerIcon,
+  type MessengerIconName,
+} from "./messenger-icons";
 import type { PushNotificationPreferencesStore } from "../storage/push-notification-preferences";
 import { establishNotificationPreviewBaseline } from "../notifications/push-notification-preview";
 import { isRecord } from "../guards";
@@ -127,11 +131,19 @@ export class MessengerApp extends LitElement {
 
   static styles = css`
     :host {
+      --40c3-ink: #031202;
+      --40c3-green: #75b54b;
+      --40c3-dark-green: #3b5831;
+      --40c3-pale: #dfeed5;
+      --40c3-border: #7eae83;
+      --40c3-white: #fff;
+      --40c3-warning: #f28931;
+      --40c3-error: #eb6f83;
       display: block;
       min-height: 100vh;
-      color: #17212b;
-      background: #fff;
-      font: 1rem/1.5 system-ui, sans-serif;
+      color: var(--40c3-ink);
+      background: var(--40c3-white);
+      font: 1rem/1.5 "Hack", monospace;
     }
 
     *,
@@ -145,11 +157,11 @@ export class MessengerApp extends LitElement {
       min-height: 100vh;
       min-height: 100dvh;
       flex-direction: column;
-      background: #f3f5f7;
+      background: var(--40c3-pale);
     }
 
     .shell.contacts-mode {
-      background: #fff;
+      background: var(--40c3-white);
     }
 
     .pwa-status,
@@ -159,7 +171,7 @@ export class MessengerApp extends LitElement {
     }
 
     .pwa-status {
-      color: #4a5967;
+      color: var(--40c3-dark-green);
       font-size: 0.9rem;
     }
 
@@ -173,7 +185,7 @@ export class MessengerApp extends LitElement {
       gap: 0.5rem;
       margin-block: 1rem;
       padding: 1rem;
-      border: 1px solid #176b87;
+      border: 1px solid var(--40c3-green);
       border-radius: 0.35rem;
     }
 
@@ -189,8 +201,8 @@ export class MessengerApp extends LitElement {
       padding: 0.65rem 0.9rem;
       transform: translateY(-200%);
       border-radius: 0.25rem;
-      color: #fff;
-      background: #17212b;
+      color: var(--40c3-white);
+      background: var(--40c3-ink);
     }
 
     .skip-link:focus {
@@ -206,14 +218,17 @@ export class MessengerApp extends LitElement {
       gap: 1.5rem;
       min-height: 4rem;
       padding: 0.5rem clamp(1rem, 4vw, 2rem);
-      border-bottom: 1px solid #d7dee5;
-      background: #fff;
+      border-bottom: 1px solid var(--40c3-border);
+      background: var(--40c3-white);
     }
 
     .brand {
+      font-family: "Jersey 10", sans-serif;
+      font-size: 1.85rem;
+      line-height: 1;
       color: inherit;
-      font-weight: 700;
       text-decoration: none;
+      text-transform: uppercase;
     }
 
     nav {
@@ -223,17 +238,30 @@ export class MessengerApp extends LitElement {
     }
 
     nav button {
-      min-height: 2.5rem;
-      padding: 0.4rem 0.8rem;
+      display: grid;
+      width: 3rem;
+      min-height: 2.75rem;
+      padding: 0.4rem;
+      place-items: center;
       border-color: transparent;
-      color: #34495e;
+      color: var(--40c3-ink);
       background: transparent;
     }
 
+    nav button .messenger-icon {
+      width: 1.65rem;
+      height: 1.65rem;
+    }
+
+    nav button:hover:not(:disabled) {
+      color: var(--40c3-ink);
+      background: var(--40c3-pale);
+    }
+
     nav button[aria-current="page"] {
-      border-color: #d3e6ee;
-      color: #0c5068;
-      background: #e8f3f7;
+      border-color: var(--40c3-dark-green);
+      color: var(--40c3-ink);
+      background: var(--40c3-pale);
       font-weight: 700;
     }
 
@@ -254,23 +282,23 @@ export class MessengerApp extends LitElement {
       align-items: start;
       gap: 0.75rem;
       padding: 0.75rem 0.85rem;
-      border: 1px solid #d5dce3;
+      border: 1px solid var(--40c3-border);
       border-radius: 0.65rem;
-      color: #394652;
-      background: #fff;
-      box-shadow: 0 0.25rem 0.9rem rgb(23 33 43 / 12%);
+      color: var(--40c3-ink);
+      background: var(--40c3-white);
+      box-shadow: 0 0.25rem 0.9rem rgb(3 18 2 / 12%);
       font-size: 0.875rem;
       pointer-events: auto;
     }
 
     .toast--warning {
-      border-color: #e5d3a6;
-      background: #fffaf0;
+      border-color: var(--40c3-warning);
+      background: var(--40c3-pale);
     }
 
     .toast--error {
-      border-color: #e6b9b9;
-      background: #fff5f5;
+      border-color: var(--40c3-error);
+      background: var(--40c3-pale);
     }
 
     .toast-dismiss {
@@ -281,22 +309,30 @@ export class MessengerApp extends LitElement {
       place-items: center;
       border: 0;
       border-radius: 50%;
-      color: #66727d;
+      color: var(--40c3-dark-green);
       background: transparent;
       font-size: 1.15rem;
       line-height: 1;
     }
 
     .toast-dismiss:hover {
-      color: #17212b;
-      background: #edf0f2;
+      color: var(--40c3-ink);
+      background: var(--40c3-pale);
+    }
+
+    a {
+      color: var(--40c3-dark-green);
+    }
+
+    a:hover {
+      color: var(--40c3-ink);
     }
 
     a:focus-visible,
     main:focus-visible,
     input:focus-visible,
     button:focus-visible {
-      outline: 3px solid #176b87;
+      outline: 3px solid var(--40c3-ink);
       outline-offset: 3px;
     }
 
@@ -323,21 +359,38 @@ export class MessengerApp extends LitElement {
 
     h1 {
       margin: 0;
+      font-family: "Jersey 10", sans-serif;
       font-size: clamp(1.7rem, 4vw, 2.25rem);
+      font-weight: 400;
       line-height: 1.2;
+      text-transform: uppercase;
+    }
+
+    h2 {
+      font-family: "Hack", monospace;
+      font-weight: 700;
+      text-decoration-line: underline;
+      text-decoration-color: var(--40c3-green);
+      text-decoration-thickness: 0.12em;
+      text-underline-offset: 0.18em;
+    }
+
+    h3 {
+      font-family: "Hack", monospace;
+      font-weight: 700;
     }
 
     p {
       max-width: 42rem;
       margin-block: 1rem 0;
-      color: #4a5967;
+      color: var(--40c3-dark-green);
     }
 
     main > section,
     .contacts-toolbar {
       padding: clamp(1rem, 3vw, 1.5rem);
-      border: 1px solid #d9e0e6;
-      background: #fff;
+      border: 1px solid var(--40c3-border);
+      background: var(--40c3-white);
     }
 
     main > section {
@@ -352,9 +405,9 @@ export class MessengerApp extends LitElement {
       margin: 0;
       padding: 0.65rem clamp(1rem, 4vw, 2rem);
       border: 0;
-      border-block: 1px solid #e8ebee;
+      border-block: 1px solid var(--40c3-pale);
       border-radius: 0;
-      background: #fff;
+      background: var(--40c3-white);
     }
 
     .contacts-toolbar label {
@@ -374,9 +427,9 @@ export class MessengerApp extends LitElement {
       max-width: 64rem;
       min-height: 2.8rem;
       padding-inline: 1rem;
-      border-color: transparent;
+      border-color: var(--40c3-dark-green);
       border-radius: 999px;
-      background: #f1f3f5;
+      background: var(--40c3-pale);
     }
 
     .contacts-section {
@@ -416,7 +469,7 @@ export class MessengerApp extends LitElement {
       padding: 0 0 6.2rem;
       border: 0;
       border-radius: 0;
-      background: #fff;
+      background: var(--40c3-white);
     }
 
     .contacts-section > h2 {
@@ -443,17 +496,27 @@ export class MessengerApp extends LitElement {
     button {
       min-height: 2.75rem;
       padding: 0.6rem 0.75rem;
-      border: 1px solid #9aa8b4;
+      border: 1px solid var(--40c3-dark-green);
       border-radius: 0.25rem;
       font: inherit;
     }
 
+    input::placeholder,
+    textarea::placeholder {
+      color: var(--40c3-dark-green);
+      opacity: 1;
+    }
+
     button {
       justify-self: start;
-      color: #fff;
-      background: #176b87;
-      border-color: #176b87;
+      color: var(--40c3-ink);
+      background: var(--40c3-green);
+      border-color: var(--40c3-dark-green);
       cursor: pointer;
+    }
+
+    button:hover:not(:disabled) {
+      filter: brightness(0.94);
     }
 
     button:disabled {
@@ -465,7 +528,7 @@ export class MessengerApp extends LitElement {
     input:focus-visible,
     textarea:focus-visible,
     a:focus-visible {
-      outline: 3px solid #176b87;
+      outline: 3px solid var(--40c3-ink);
       outline-offset: 2px;
     }
 
@@ -479,7 +542,7 @@ export class MessengerApp extends LitElement {
       margin: 0;
       padding: 0;
       list-style: none;
-      background: #fff;
+      background: var(--40c3-white);
     }
 
     .conversation {
@@ -488,7 +551,7 @@ export class MessengerApp extends LitElement {
     }
 
     .conversation + .conversation {
-      border-top: 1px solid #eceff1;
+      border-top: 1px solid var(--40c3-pale);
     }
 
     .conversation h3 {
@@ -505,14 +568,14 @@ export class MessengerApp extends LitElement {
       padding: 0.7rem clamp(1rem, 4vw, 2rem);
       border: 0;
       border-radius: 0;
-      color: #17212b;
-      background: #fff;
+      color: var(--40c3-ink);
+      background: var(--40c3-white);
       font-weight: 400;
       text-align: start;
     }
 
     .conversation-open:hover {
-      background: #f8f9fa;
+      background: var(--40c3-pale);
     }
 
     .conversation-avatar {
@@ -520,9 +583,10 @@ export class MessengerApp extends LitElement {
       place-items: center;
       width: 3.25rem;
       height: 3.25rem;
+      border: 2px solid var(--40c3-green);
       border-radius: 50%;
-      color: hsl(var(--avatar-hue) 58% 36%);
-      background: hsl(var(--avatar-hue) 73% 88%);
+      color: var(--40c3-ink);
+      background: var(--40c3-pale);
       font-size: 1.25rem;
       font-weight: 650;
     }
@@ -536,7 +600,7 @@ export class MessengerApp extends LitElement {
     .conversation-name {
       display: block;
       overflow: hidden;
-      color: #20272f;
+      color: var(--40c3-ink);
       font-size: 1rem;
       font-weight: 650;
       line-height: 1.2;
@@ -549,7 +613,7 @@ export class MessengerApp extends LitElement {
       max-width: 100%;
       margin: 0;
       overflow: hidden;
-      color: #68737d;
+      color: var(--40c3-dark-green);
       font-size: 0.9rem;
       font-weight: 400;
       text-overflow: ellipsis;
@@ -566,17 +630,18 @@ export class MessengerApp extends LitElement {
     }
 
     .conversation-time {
-      color: #68737d;
+      color: var(--40c3-dark-green);
       font-size: 0.75rem;
       white-space: nowrap;
     }
 
     .unread-indicator {
+      display: grid;
       align-self: center;
-      width: 0.55rem;
-      height: 0.55rem;
-      border-radius: 50%;
-      background: #3a76f0;
+      width: 1.1rem;
+      height: 1.1rem;
+      color: var(--40c3-dark-green);
+      place-items: center;
     }
 
     .unread-indicator[hidden] {
@@ -584,17 +649,37 @@ export class MessengerApp extends LitElement {
     }
 
     .conversation-delivery {
-      max-width: 5rem;
-      overflow: hidden;
-      color: #62738a;
-      font-size: 0.68rem;
-      line-height: 1.1;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      display: grid;
+      width: 1.2rem;
+      height: 1.2rem;
+      color: var(--40c3-dark-green);
+      place-items: center;
+    }
+
+    .messenger-icon {
+      display: block;
+      width: 1.2rem;
+      height: 1.2rem;
+      flex: none;
+      overflow: visible;
+    }
+
+    .delivery-status-icon {
+      display: inline-grid;
+      width: 1.1rem;
+      height: 1.1rem;
+      color: currentColor;
+      place-items: center;
+      vertical-align: middle;
+    }
+
+    .delivery-status-detail {
+      display: block;
+      margin-block-start: 0.2rem;
     }
 
     .delivery-status {
-      color: #4a5967;
+      color: var(--40c3-dark-green);
       font-size: 0.9rem;
     }
 
@@ -605,13 +690,35 @@ export class MessengerApp extends LitElement {
       min-height: 4rem;
       margin: 0;
       padding: 0.5rem clamp(1rem, 4vw, 2rem);
-      border-bottom: 1px solid #d9e0e6;
-      background: #fff;
+      border-bottom: 1px solid var(--40c3-border);
+      background: var(--40c3-white);
     }
 
     .conversation-thread-header h2 {
       margin: 0;
       font-size: 1.2rem;
+    }
+
+    .conversation-thread-header > button {
+      display: grid;
+      width: 2.75rem;
+      min-height: 2.75rem;
+      padding: 0.5rem;
+      place-items: center;
+      border: 1px solid transparent;
+      color: var(--40c3-ink);
+      background: transparent;
+    }
+
+    .conversation-thread-header > button:hover:not(:disabled) {
+      border-color: var(--40c3-dark-green);
+      color: var(--40c3-ink);
+      background: var(--40c3-pale);
+    }
+
+    .conversation-thread-header > button .messenger-icon {
+      width: 1.5rem;
+      height: 0.9rem;
     }
 
     .conversation-name-button {
@@ -621,20 +728,20 @@ export class MessengerApp extends LitElement {
       min-height: 2.5rem;
       padding: 0;
       border: 0;
-      color: #17212b;
+      color: var(--40c3-ink);
       background: transparent;
       font-weight: 700;
     }
 
     .conversation-name-button:hover {
-      color: #2f5fb9;
+      color: var(--40c3-dark-green);
       background: transparent;
     }
 
     .conversation-name-edit-icon {
       display: inline-grid;
       place-items: center;
-      color: #71808e;
+      color: var(--40c3-dark-green);
     }
 
     .conversation-name-edit-icon svg {
@@ -655,7 +762,7 @@ export class MessengerApp extends LitElement {
     }
 
     .conversation-original-name {
-      color: #68737d;
+      color: var(--40c3-dark-green);
       font-size: 0.9rem;
       font-weight: 400;
     }
@@ -682,15 +789,15 @@ export class MessengerApp extends LitElement {
       max-width: min(80%, 42rem);
       padding: 0.65rem 0.85rem;
       border-radius: 1rem 1rem 1rem 0.25rem;
-      background: #edf1f4;
+      background: var(--40c3-pale);
       overflow-wrap: anywhere;
     }
 
     .conversation-messages li.sent {
       justify-self: end;
       border-radius: 1rem 1rem 0.25rem 1rem;
-      color: #fff;
-      background: #176b87;
+      color: var(--40c3-ink);
+      background: var(--40c3-green);
     }
 
     .conversation-messages p {
@@ -701,14 +808,14 @@ export class MessengerApp extends LitElement {
     .conversation-messages time {
       display: block;
       margin-block-start: 0.35rem;
-      color: #50616d;
+      color: var(--40c3-dark-green);
       font-size: 0.75rem;
       text-align: end;
     }
 
     .conversation-messages li.sent time,
     .conversation-messages li.sent .delivery-status {
-      color: #e7f2f6;
+      color: var(--40c3-ink);
     }
 
     .conversation-messages .delivery-status {
@@ -719,7 +826,7 @@ export class MessengerApp extends LitElement {
     .empty-state {
       padding: 1rem;
       border-radius: 0.6rem;
-      background: #f3f5f7;
+      background: var(--40c3-pale);
     }
 
     .settings-grid {
@@ -734,9 +841,9 @@ export class MessengerApp extends LitElement {
       gap: 0.75rem;
       margin: 0;
       padding: clamp(1rem, 3vw, 1.5rem);
-      border: 1px solid #d9e0e6;
+      border: 1px solid var(--40c3-border);
       border-radius: 0.75rem;
-      background: #fff;
+      background: var(--40c3-white);
     }
 
     .settings-grid > section h2 {
@@ -788,8 +895,8 @@ export class MessengerApp extends LitElement {
       padding: 0.6rem clamp(1rem, 4vw, 2rem)
         calc(0.6rem + env(safe-area-inset-bottom));
       border: 0;
-      border-top: 1px solid #e1e6eb;
-      background: #fff;
+      border-top: 1px solid var(--40c3-border);
+      background: var(--40c3-white);
     }
 
     .message-composer-row {
@@ -807,9 +914,9 @@ export class MessengerApp extends LitElement {
       max-height: 7rem;
       padding: 0.7rem 1rem;
       resize: none;
-      border-color: #dfe4e9;
+      border-color: var(--40c3-dark-green);
       border-radius: 1.5rem;
-      background: #f5f6f7;
+      background: var(--40c3-pale);
     }
 
     .message-composer-row > button {
@@ -819,23 +926,24 @@ export class MessengerApp extends LitElement {
       padding: 0;
       place-items: center;
       justify-self: initial;
-      border: 0;
+      border: 1px solid var(--40c3-dark-green);
       border-radius: 50%;
-      background: #3a76f0;
+      background: var(--40c3-green);
     }
 
     .message-composer-row > button:hover {
-      background: #2865dc;
+      color: var(--40c3-white);
+      background: var(--40c3-dark-green);
     }
 
     .message-composer-row svg {
       width: 1.25rem;
       height: 1.25rem;
-      fill: none;
-      stroke: currentColor;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-      stroke-width: 2;
+    }
+
+    .message-composer-row .messenger-icon {
+      width: 1.45rem;
+      height: 1.45rem;
     }
 
     .new-chat-button {
@@ -849,18 +957,19 @@ export class MessengerApp extends LitElement {
       min-height: 3.5rem;
       padding: 0;
       place-items: center;
-      border: 0;
+      border: 1px solid var(--40c3-dark-green);
       border-radius: 50%;
-      color: #fff;
-      background: #3a76f0;
-      box-shadow: 0 0.25rem 0.85rem rgb(20 49 90 / 24%);
+      color: var(--40c3-ink);
+      background: var(--40c3-green);
+      box-shadow: 0 0.25rem 0.85rem rgb(3 18 2 / 24%);
       font-size: 2rem;
       font-weight: 300;
       line-height: 1;
     }
 
     .new-chat-button:hover {
-      background: #2865dc;
+      color: var(--40c3-white);
+      background: var(--40c3-dark-green);
     }
 
     .new-chat-backdrop {
@@ -870,7 +979,7 @@ export class MessengerApp extends LitElement {
       display: grid;
       place-items: center;
       padding: 1rem;
-      background: rgb(18 27 38 / 48%);
+      background: rgb(3 18 2 / 48%);
     }
 
     .new-chat-dialog {
@@ -879,7 +988,7 @@ export class MessengerApp extends LitElement {
       padding: 1.5rem;
       border: 0;
       border-radius: 1rem;
-      background: #fff;
+      background: var(--40c3-white);
       box-shadow: 0 1rem 3rem rgb(0 0 0 / 24%);
     }
 
@@ -894,7 +1003,7 @@ export class MessengerApp extends LitElement {
     }
 
     .new-chat-form label {
-      color: #4a5967;
+      color: var(--40c3-dark-green);
       font-size: 0.9rem;
       font-weight: 600;
     }
@@ -913,7 +1022,7 @@ export class MessengerApp extends LitElement {
 
     .new-chat-cancel {
       border-color: transparent;
-      color: #34495e;
+      color: var(--40c3-dark-green);
       background: transparent;
     }
 
@@ -1571,7 +1680,8 @@ export class MessengerApp extends LitElement {
               aria-current=${this.currentView === "settings" ? "page" : "false"}
               @click=${this.handleShowSettings}
             >
-              Settings
+              ${messengerIcon("icon-10")}
+              <span class="sr-only">Settings</span>
             </button>
           </nav>
         </header>
@@ -1656,7 +1766,8 @@ export class MessengerApp extends LitElement {
                       this.isMarkingMessagesRead}
                       @click=${this.handleCloseConversation}
                     >
-                      Contacts
+                      ${messengerIcon("arrow-left")}
+                      <span class="sr-only">Back to conversations</span>
                     </button>
                     <h2 id="conversation-title">
                       ${activeConversation
@@ -1748,17 +1859,7 @@ export class MessengerApp extends LitElement {
                                     ? html`<p><strong>${message.subject}</strong></p>`
                                     : ""}
                                   <p>${message.body}</p>
-                                  ${message.deliveryStatus
-                                    ? html`
-                                        <p class="delivery-status">
-                                          ${deliveryStatusLabel(message)}
-                                        </p>
-                                      `
-                                    : messageReadStatus(message)
-                                      ? html`<p class="delivery-status">
-                                          ${messageReadStatus(message)}
-                                        </p>`
-                                      : ""}
+                                  ${renderMessageStatus(message)}
                                   <time datetime=${message.timestamp}>
                                     ${formatMessageTimestamp(message.timestamp)}
                                   </time>
@@ -1800,6 +1901,9 @@ export class MessengerApp extends LitElement {
                             latestMessage?.direction === "sent"
                               ? conversationDeliveryStatus(latestMessage)
                               : null;
+                          const deliveryIcon = latestMessage
+                            ? messageStatusIcon(latestMessage)
+                            : null;
                           const previewId = `conversation-preview-${encodeURIComponent(key)}`;
                           const metadataId = `conversation-metadata-${encodeURIComponent(key)}`;
 
@@ -1811,7 +1915,6 @@ export class MessengerApp extends LitElement {
                                   class="conversation-open"
                                   aria-label="Open conversation with ${contactName}"
                                   aria-describedby="${previewId} ${metadataId}"
-                                  style="--avatar-hue: ${nameSeededHue(contactName)}"
                                   ?disabled=${this.isClearingData ||
                                   this.isMarkingMessagesRead}
                                   @click=${() =>
@@ -1854,12 +1957,20 @@ export class MessengerApp extends LitElement {
                                       class="unread-indicator"
                                       aria-label="${unreadCount} unread message${unreadCount === 1 ? "" : "s"}"
                                       ?hidden=${unreadCount === 0}
-                                    ></span>
+                                    >
+                                      ${messengerIcon("star")}
+                                    </span>
                                     <span
                                       class="conversation-delivery"
                                       aria-label=${deliveryStatus ?? ""}
+                                      title=${deliveryStatus ?? ""}
                                     >
-                                      ${deliveryStatus ?? ""}
+                                      ${deliveryStatus && deliveryIcon
+                                        ? messengerIcon(deliveryIcon)
+                                        : ""}
+                                      <span class="sr-only">
+                                        ${deliveryStatus ?? ""}
+                                      </span>
                                     </span>
                                   </span>
                                 </button>
@@ -1916,11 +2027,9 @@ export class MessengerApp extends LitElement {
                             <li>
                               <p><strong>To ${message.recipientUsername}</strong></p>
                               <p>${message.body}</p>
-                              <p class="delivery-status">
-                                ${deliveryStatusLabel(
-                                  toConversationMessage(message),
-                                )}
-                              </p>
+                              ${renderMessageStatus(
+                                toConversationMessage(message),
+                              )}
                               <button
                                 type="button"
                                 aria-label="Open conversation with ${message.recipientUsername}"
@@ -1975,10 +2084,7 @@ export class MessengerApp extends LitElement {
                       this.isClearingData ||
                       !this.authResult.canSend}
                     >
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="m22 2-7 20-4-9-9-4Z"></path>
-                        <path d="M22 2 11 13"></path>
-                      </svg>
+                      ${messengerIcon("box-fairydust")}
                     </button>
                   </div>
                 </form>
@@ -3690,6 +3796,50 @@ function deliveryStatusLabel(message: ConversationMessage): string {
   }
 }
 
+function messageStatusIcon(
+  message: ConversationMessage,
+): MessengerIconName | null {
+  if (message.deliveryStatus) {
+    return message.deliveryStatus === "accepted" ? "square2" : "swirl";
+  }
+
+  const status = messageReadStatus(message);
+  if (status === "Read") return "square3";
+  if (status === "Sent") return "square2";
+  return null;
+}
+
+function renderMessageStatus(message: ConversationMessage) {
+  const label = message.deliveryStatus
+    ? deliveryStatusLabel(message)
+    : messageReadStatus(message);
+  if (!label) return "";
+
+  const icon = messageStatusIcon(message);
+  if (!icon) {
+    return html`<p class="delivery-status">${label}</p>`;
+  }
+
+  const hasDeliveryDetail =
+    message.deliveryStatus === "uncertain" ||
+    message.deliveryStatus === "rate-limited" ||
+    message.deliveryStatus === "failed";
+  return html`<p class="delivery-status">
+    <span
+      class="delivery-status-icon"
+      role="img"
+      aria-label=${label}
+      title=${label}
+    >
+      ${messengerIcon(icon)}
+      <span class="sr-only">${label}</span>
+    </span>
+    ${hasDeliveryDetail
+      ? html`<span class="delivery-status-detail" aria-hidden="true">${label}</span>`
+      : ""}
+  </p>`;
+}
+
 function messageReadStatus(message: ConversationMessage): string | null {
   if (message.read === true) return "Read";
   if (message.direction === "received" && message.read === false) {
@@ -3709,15 +3859,6 @@ function conversationDeliveryStatus(
 
 function nameInitial(name: string): string {
   return Array.from(name.trim())[0]?.toLocaleUpperCase() ?? "?";
-}
-
-function nameSeededHue(name: string): number {
-  let hash = 0;
-  for (const character of name.trim().toLowerCase()) {
-    hash = Math.imul(hash, 31) + (character.codePointAt(0) ?? 0);
-    hash >>>= 0;
-  }
-  return hash % 360;
 }
 
 function formatShortMessageTimestamp(timestamp: string): string {

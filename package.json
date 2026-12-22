@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun --hot ./src/server.ts",
-    "build": "bun build --check --target=bun --production --outdir=dist ./src/server.ts && bun build --target=browser --outfile=dist/service-worker.js ./src/service-worker.ts",
+    "build": "bun build --check --target=bun --production --outdir=dist ./src/server.ts && bun build --target=browser --outfile=dist/service-worker.js ./src/service-worker.ts && cp src/app/fonts/Hack-License.txt dist/Hack-License.txt && cp src/app/fonts/jersey-10_License.txt dist/jersey-10_License.txt",
     "start": "cd dist && bun server.js",
     "typecheck": "bun check",
     "test": "bun test"
