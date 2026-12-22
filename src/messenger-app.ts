@@ -23,6 +23,7 @@ import {
   type OutboxMessage,
   type OutboxMessageStatus,
 } from "./outbox-store";
+import type { PushNotificationPreferencesStore } from "./push-notification-preferences";
 import { isRecord } from "./guards";
 import type {
   PushAccessClient,
@@ -74,6 +75,7 @@ export class MessengerApp extends LitElement {
     onApplyPwaUpdate: { attribute: false },
     pushAccessClient: { attribute: false },
     tokenStore: { attribute: false },
+    notificationPreferencesStore: { attribute: false },
     pwaStatus: { state: true },
     pwaUpdateAvailable: { state: true },
     pwaUpdateApplying: { state: true },
@@ -81,6 +83,8 @@ export class MessengerApp extends LitElement {
     pushAccessKnown: { state: true },
     pushAccessStatus: { state: true },
     isChangingPushAccess: { state: true },
+    notificationPreviewsEnabled: { state: true },
+    notificationSettingsStatus: { state: true },
     authResult: { state: true },
     statusMessage: { state: true },
     messageCache: { state: true },
@@ -381,6 +385,9 @@ export class MessengerApp extends LitElement {
   declare onApplyPwaUpdate: (() => void) | undefined;
   declare pushAccessClient: PushAccessClient | undefined;
   declare tokenStore: TokenStore | undefined;
+  declare notificationPreferencesStore:
+    | PushNotificationPreferencesStore
+    | undefined;
   declare pwaStatus: string;
   declare pwaUpdateAvailable: boolean;
   declare private pwaUpdateApplying: boolean;
@@ -388,6 +395,8 @@ export class MessengerApp extends LitElement {
   declare private pushAccessKnown: boolean;
   declare private pushAccessStatus: string;
   declare private isChangingPushAccess: boolean;
+  declare private notificationPreviewsEnabled: boolean;
+  declare private notificationSettingsStatus: string;
   declare private authResult: C3AuthResult | null;
   declare private statusMessage: string;
   declare private messageCache: MessageCache;
@@ -432,6 +441,8 @@ export class MessengerApp extends LitElement {
     this.pushAccessKnown = false;
     this.pushAccessStatus = "";
     this.isChangingPushAccess = false;
+    this.notificationPreviewsEnabled = false;
+    this.notificationSettingsStatus = "";
     this.messagesStatus = "Connect to load recent Messages.";
     this.isLoadingMessages = false;
     this.isSynchronizingMessages = false;
@@ -490,6 +501,18 @@ export class MessengerApp extends LitElement {
   };
 
   protected async firstUpdated(): Promise<void> {
+    if (this.notificationPreferencesStore) {
+      try {
+        this.notificationPreviewsEnabled =
+          await this.notificationPreferencesStore.getPreviewsEnabled();
+        this.notificationSettingsStatus = this.notificationPreviewsEnabled
+          ? "Message previews are enabled."
+          : "Message previews are disabled.";
+      } catch (error) {
+        this.notificationSettingsStatus = `Notification preferences could not be loaded: ${errorMessage(error)}`;
+      }
+    }
+
     if (this.draftStore) {
       this.draftReady = this.loadSavedDraft();
       await this.draftReady;
@@ -560,6 +583,7 @@ export class MessengerApp extends LitElement {
         this.messagesStatus = `Messages could not be loaded: ${errorMessage(error)}`;
       }
     }
+    await this.openNotificationConversationFromLocation();
   }
 
   protected render() {
@@ -948,6 +972,27 @@ export class MessengerApp extends LitElement {
               token automatically sends both the old and new tokens to the
               relay to move any existing shared push access.
             </p>
+            <label>
+              <input
+                type="checkbox"
+                aria-label="Show message previews in notifications"
+                .checked=${this.notificationPreviewsEnabled}
+                ?disabled=${!this.notificationPreferencesStore}
+                @change=${this.handleNotificationPreviewsChange}
+              />
+              Show message previews in notifications
+            </label>
+            <p>
+              When enabled, this device fetches unread Messages directly from
+              40C3 for notification previews. The relay continues to send only
+              a generic alert.
+            </p>
+            <p role="status" aria-live="polite" aria-atomic="true">
+              ${this.notificationSettingsStatus ||
+              (this.notificationPreferencesStore
+                ? ""
+                : "Notification preview settings are unavailable.")}
+            </p>
             <p role="status" aria-live="polite" aria-atomic="true">
               ${this.pushAccessStatus ||
               (this.pushAccessState.enabled
@@ -1094,6 +1139,32 @@ export class MessengerApp extends LitElement {
     } catch (error) {
       this.pwaUpdateApplying = false;
       this.pwaStatus = `The app could not be updated: ${errorMessage(error)}`;
+    }
+  };
+
+  private readonly handleNotificationPreviewsChange = async (
+    event: Event,
+  ): Promise<void> => {
+    const preferenceStore = this.notificationPreferencesStore;
+    if (!preferenceStore) {
+      this.notificationSettingsStatus =
+        "Notification preview settings are unavailable.";
+      this.notificationPreviewsEnabled = false;
+      return;
+    }
+
+    const enabled = (event.currentTarget as HTMLInputElement).checked;
+    const previousValue = this.notificationPreviewsEnabled;
+    this.notificationPreviewsEnabled = enabled;
+    this.notificationSettingsStatus = "";
+    try {
+      await preferenceStore.setPreviewsEnabled(enabled);
+      this.notificationSettingsStatus = enabled
+        ? "Message previews are enabled."
+        : "Message previews are disabled.";
+    } catch (error) {
+      this.notificationPreviewsEnabled = previousValue;
+      this.notificationSettingsStatus = `Notification preferences could not be saved: ${errorMessage(error)}`;
     }
   };
 
@@ -1612,6 +1683,27 @@ export class MessengerApp extends LitElement {
     this.readStatus = "";
     await this.markConversationMessagesRead(key);
   };
+
+  private async openNotificationConversationFromLocation(): Promise<void> {
+    const url = new URL(window.location.href);
+    const username = url.searchParams.get("conversation");
+    if (!username) return;
+
+    const conversationKey = `peer:${username}`;
+    url.searchParams.delete("conversation");
+    const historyState = window.history.state;
+    window.history.replaceState(
+      {
+        ...(isRecord(historyState) ? historyState : {}),
+        [conversationHistoryStateKey]: conversationKey,
+      },
+      "",
+      url.href,
+    );
+    this.activeConversationKey = conversationKey;
+    this.readStatus = "";
+    await this.markConversationMessagesRead(conversationKey);
+  }
 
   private async markConversationMessagesRead(key: string): Promise<void> {
     await this.updateComplete;

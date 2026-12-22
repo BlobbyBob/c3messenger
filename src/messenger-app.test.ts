@@ -13,6 +13,9 @@ import { createBrowserMessageStore } from "./message-store";
 import { createBrowserOutboxStore } from "./outbox-store";
 import { createBrowserDraftStore } from "./draft-store";
 import { createBrowserTokenStore } from "./token-store";
+import {
+  createBrowserPushNotificationPreferencesStore,
+} from "./push-notification-preferences";
 
 describe("40C3 Messenger shell", () => {
   afterEach(() => {
@@ -94,6 +97,50 @@ describe("40C3 Messenger shell", () => {
     );
   });
 
+  it("lets a participant enable previews and persists the setting across reloads", async () => {
+    const databaseName = `40c3-messenger-preview-setting-test-${crypto.randomUUID()}`;
+    const preferences = createBrowserPushNotificationPreferencesStore({
+      databaseName,
+    });
+    const app = document.createElement("messenger-app");
+    app.notificationPreferencesStore = preferences;
+    document.body.append(app);
+
+    await waitForText(app, "Message previews are disabled.");
+    const checkbox = app.shadowRoot?.querySelector<HTMLInputElement>(
+      'input[aria-label="Show message previews in notifications"]',
+    );
+    expect(checkbox?.checked).toBe(false);
+    if (!checkbox) return;
+
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForText(app, "Message previews are enabled.");
+    await expect(preferences.getPreviewsEnabled()).resolves.toBe(true);
+    app.remove();
+
+    const reloadedApp = document.createElement("messenger-app");
+    reloadedApp.notificationPreferencesStore =
+      createBrowserPushNotificationPreferencesStore({ databaseName });
+    document.body.append(reloadedApp);
+    await waitForText(reloadedApp, "Message previews are enabled.");
+    expect(
+      reloadedApp.shadowRoot?.querySelector<HTMLInputElement>(
+        'input[aria-label="Show message previews in notifications"]',
+      )?.checked,
+    ).toBe(true);
+
+    const reloadedCheckbox = reloadedApp.shadowRoot?.querySelector<HTMLInputElement>(
+      'input[aria-label="Show message previews in notifications"]',
+    );
+    expect(reloadedCheckbox).not.toBeNull();
+    if (!reloadedCheckbox) return;
+    reloadedCheckbox.checked = false;
+    reloadedCheckbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForText(reloadedApp, "Message previews are disabled.");
+    await expect(preferences.getPreviewsEnabled()).resolves.toBe(false);
+  });
+
   it("allows keyboard users to focus the skip link", async () => {
     const app = document.createElement("messenger-app");
     document.body.append(app);
@@ -166,6 +213,77 @@ describe("40C3 Messenger shell", () => {
     expect(
       root?.querySelector('ul[aria-label="Recent Direct conversations"]'),
     ).not.toBeNull();
+  });
+
+  it("opens the Direct conversation requested by a notification URL", async () => {
+    const databaseName = `40c3-messenger-notification-route-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const unreadMessageId = "b9d77832-58f8-41bd-bfc0-3fed7f85b649";
+    const firstPageMessages = Array.from({ length: 25 }, (_, index) => ({
+      id: `recent-message-${index}`,
+      timestamp: new Date(
+        Date.parse("2026-12-22T06:00:00Z") - index * 1_000,
+      ).toISOString(),
+      subject: "Recent message",
+      body: "A more recent conversation",
+      sender: { username: "other" },
+      recipient: { username: "ada" },
+      read: false,
+    }));
+    const notificationMessage = {
+      id: unreadMessageId,
+      timestamp: "2026-12-22T05:00:00Z",
+      subject: "A new message",
+      body: "A notification preview",
+      sender: { username: "lin" },
+      recipient: { username: "ada" },
+      read: false,
+    };
+    let markedMessageIds: unknown;
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.pathname.endsWith("/messages/read/")) {
+          markedMessageIds = JSON.parse(String(init?.body)).message_ids;
+          return Response.json({ data: { updated_count: 1 } });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        const page = Number(url.searchParams.get("page") ?? "1");
+        return Response.json({
+          data: page === 1 ? firstPageMessages : [notificationMessage],
+          pagination: { page_size: 25, page, total: 26 },
+        });
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.tokenStore = tokenStore;
+    window.history.replaceState({}, "", "/?conversation=lin");
+    document.body.append(app);
+
+    await waitForText(app, "1 Message marked as read.");
+
+    expect(app.shadowRoot?.querySelector("h2")?.textContent?.trim()).toBe(
+      "lin",
+    );
+    expect(markedMessageIds).toEqual([unreadMessageId]);
+    expect(new URL(window.location.href).searchParams.has("conversation")).toBe(
+      false,
+    );
   });
 
   it("saves a validated token and shows You when no username is available", async () => {

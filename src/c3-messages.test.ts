@@ -8,6 +8,32 @@ import {
 } from "./test-helpers";
 
 describe("C3 messages", () => {
+  it("requests only unread received Messages in the requested batch size", async () => {
+    let requestedUrl: URL | undefined;
+    const client = createC3MessageClient(
+      createC3Transport({
+        baseUrl: "https://api.c3.test/",
+        fetchImpl: async (input) => {
+          requestedUrl = requestUrlFromInput(input);
+          return Response.json({
+            data: [],
+            pagination: { page_size: 100, page: 1, total: 0 },
+          });
+        },
+      }),
+    );
+
+    await client.listMessages("participant-token", 1, {
+      direction: "received",
+      read: false,
+      pageSize: 100,
+    });
+
+    expect(requestedUrl?.searchParams.get("received")).toBe("true");
+    expect(requestedUrl?.searchParams.get("read")).toBe("false");
+    expect(requestedUrl?.searchParams.get("pageSize")).toBe("100");
+  });
+
   it("sends a message with an API subject derived from its body", async () => {
     let requestedUrl: URL | undefined;
     let requestInit: RequestInit | undefined;

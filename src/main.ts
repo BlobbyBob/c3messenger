@@ -7,6 +7,7 @@ import { createBrowserOutboxStore } from "./outbox-store";
 import { createBrowserDraftStore } from "./draft-store";
 import { MessengerApp } from "./messenger-app";
 import { createBrowserTokenStore } from "./token-store";
+import { createBrowserPushNotificationPreferencesStore } from "./push-notification-preferences";
 import { isRecord } from "./guards";
 import {
   createBrowserPushAccessApi,
@@ -29,6 +30,8 @@ app.messageStore = createBrowserMessageStore();
 app.outboxStore = createBrowserOutboxStore();
 app.draftStore = createBrowserDraftStore();
 app.tokenStore = createBrowserTokenStore();
+app.notificationPreferencesStore =
+  createBrowserPushNotificationPreferencesStore();
 
 const pwaNavigator = navigator as Navigator & { standalone?: boolean };
 app.pwaCapabilities = detectPwaCapabilities({

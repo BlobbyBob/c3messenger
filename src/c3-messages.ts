@@ -33,6 +33,9 @@ export type C3MessageDirection = "sent" | "received";
 
 export interface C3MessageListOptions {
   direction?: C3MessageDirection;
+  read?: boolean;
+  pageSize?: number;
+  signal?: AbortSignal;
 }
 
 export interface C3MessageClient {
@@ -58,8 +61,13 @@ export function createC3MessageClient(
         throw new RangeError("Message pages start at 1.");
       }
 
+      const pageSize = options?.pageSize ?? defaultPageSize;
+      if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+        throw new RangeError("Message page sizes must be between 1 and 100.");
+      }
+
       const query = new URLSearchParams({
-        pageSize: String(defaultPageSize),
+        pageSize: String(pageSize),
         page: String(page),
         sortBy: "timestamp",
         sortOrder: "desc",
@@ -67,9 +75,15 @@ export function createC3MessageClient(
       if (options?.direction) {
         query.set(options.direction, "true");
       }
+      if (options?.read !== undefined) {
+        query.set("read", String(options.read));
+      }
       const response = await transport.request(
         `${messagesPath}?${query}`,
-        { headers: { Authorization: `Bearer ${token}` } },
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: options?.signal,
+        },
       );
 
       if (!response.ok) {
