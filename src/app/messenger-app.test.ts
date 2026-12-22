@@ -884,6 +884,19 @@ describe("40C3 Messenger shell", () => {
         'nav[aria-label="Primary"] button[aria-label="Settings"] svg[data-icon="icon-10"]',
       ),
     ).not.toBeNull();
+    const settingsIconShapes = Array.from(
+      root
+        ?.querySelector(
+          'nav[aria-label="Primary"] button[aria-label="Settings"] svg[data-icon="icon-10"]',
+        )
+        ?.querySelectorAll("path, polygon, rect, circle, line, polyline") ?? [],
+    );
+    expect(settingsIconShapes.length).toBeGreaterThan(0);
+    expect(
+      settingsIconShapes.every(
+        (shape) => shape.namespaceURI === "http://www.w3.org/2000/svg",
+      ),
+    ).toBe(true);
     await waitForMessageLoadingToFinish(app);
     expect(notificationMessages(app)).not.toContain(
       "2 Messages synchronized.",
