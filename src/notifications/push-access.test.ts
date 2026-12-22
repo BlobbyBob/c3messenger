@@ -10,6 +10,7 @@ import { createBrowserTokenStore } from "../storage/token-store";
 describe("push access settings", () => {
   afterEach(() => {
     document.body.replaceChildren();
+    window.history.replaceState({}, "", "/");
   });
 
   it("discloses relay access and enrolls only after the participant opts in", async () => {

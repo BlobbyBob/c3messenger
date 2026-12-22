@@ -1372,6 +1372,17 @@ export class MessengerApp extends LitElement {
   private navigateToView(view: MessengerView): void {
     if (this.currentView === view) return;
     const currentHistoryState = window.history.state;
+    const conversationUsername =
+      this.activeConversationKey?.startsWith("peer:")
+        ? this.activeConversationKey.slice("peer:".length)
+        : view === "conversation"
+          ? this.draft.recipient.trim()
+          : null;
+    const url = updateMessengerUrl(
+      new URL(window.location.href),
+      view,
+      conversationUsername,
+    );
     window.history.pushState(
       {
         ...(isRecord(currentHistoryState) ? currentHistoryState : {}),
@@ -1379,24 +1390,55 @@ export class MessengerApp extends LitElement {
         [messengerViewHistoryStateKey]: view,
       },
       "",
-      window.location.href,
+      url.href,
     );
     this.currentView = view;
   }
 
-  protected async firstUpdated(): Promise<void> {
+  private initializeViewFromLocation(): void {
+    const url = new URL(window.location.href);
+    const route = readMessengerRoute(url);
     const historyState = window.history.state;
-    this.activeConversationKey = null;
-    this.currentView = "contacts";
-    window.history.replaceState(
-      {
-        ...(isRecord(historyState) ? historyState : {}),
-        [conversationHistoryStateKey]: null,
-        [messengerViewHistoryStateKey]: "contacts",
-      },
-      "",
-      window.location.href,
+    const routeUrl = updateMessengerUrl(
+      new URL(url.href),
+      route.view,
+      route.username,
     );
+    const routeHistoryState = {
+      ...(isRecord(historyState) ? historyState : {}),
+      [conversationHistoryStateKey]: route.conversationKey,
+      [messengerViewHistoryStateKey]: route.view,
+    };
+    const currentEntryTracksRoute =
+      readMessengerView(historyState) === route.view &&
+      (route.view !== "conversation" ||
+        readConversationHistoryKey(historyState) === route.conversationKey);
+    if (route.view === "contacts" || currentEntryTracksRoute) {
+      window.history.replaceState(routeHistoryState, "", routeUrl.href);
+      this.activeConversationKey = route.conversationKey;
+      this.currentView = route.view;
+      return;
+    }
+
+    const contactsUrl = updateMessengerUrl(new URL(url.href), "contacts", null);
+    const contactsHistoryState = {
+      ...(isRecord(historyState) ? historyState : {}),
+      [conversationHistoryStateKey]: null,
+      [messengerViewHistoryStateKey]: "contacts",
+    };
+    window.history.replaceState(contactsHistoryState, "", contactsUrl.href);
+
+    this.activeConversationKey = route.conversationKey;
+    this.currentView = route.view;
+    window.history.pushState(
+      routeHistoryState,
+      "",
+      routeUrl.href,
+    );
+  }
+
+  protected async firstUpdated(): Promise<void> {
+    this.initializeViewFromLocation();
 
     if (this.notificationPreferencesStore) {
       try {
@@ -1487,7 +1529,9 @@ export class MessengerApp extends LitElement {
         this.messagesStatus = `Messages could not be loaded: ${errorMessage(error)}`;
       }
     }
-    await this.openNotificationConversationFromLocation();
+    if (this.activeConversationKey) {
+      await this.markConversationMessagesRead(this.activeConversationKey);
+    }
     this.isInitializing = false;
   }
 
@@ -3030,6 +3074,11 @@ export class MessengerApp extends LitElement {
     }
 
     const currentHistoryState = window.history.state;
+    const url = updateMessengerUrl(
+      new URL(window.location.href),
+      "conversation",
+      recipient || null,
+    );
     window.history.pushState(
       {
         ...(isRecord(currentHistoryState) ? currentHistoryState : {}),
@@ -3037,7 +3086,7 @@ export class MessengerApp extends LitElement {
         [messengerViewHistoryStateKey]: "conversation",
       },
       "",
-      window.location.href,
+      url.href,
     );
     this.activeConversationKey = key;
     this.currentView = "conversation";
@@ -3050,39 +3099,6 @@ export class MessengerApp extends LitElement {
       ?.focus();
     await this.markConversationMessagesRead(key);
   };
-
-  private async openNotificationConversationFromLocation(): Promise<void> {
-    const url = new URL(window.location.href);
-    const username = url.searchParams.get("conversation");
-    if (!username) return;
-
-    const conversationKey = `peer:${username}`;
-    url.searchParams.delete("conversation");
-    const historyState = window.history.state;
-    const contactsHistoryState = {
-      ...(isRecord(historyState) ? historyState : {}),
-      [conversationHistoryStateKey]: null,
-      [messengerViewHistoryStateKey]: "contacts",
-    };
-    window.history.replaceState(
-      contactsHistoryState,
-      "",
-      url.href,
-    );
-    window.history.pushState(
-      {
-        ...contactsHistoryState,
-        [conversationHistoryStateKey]: conversationKey,
-        [messengerViewHistoryStateKey]: "conversation",
-      },
-      "",
-      url.href,
-    );
-    this.activeConversationKey = conversationKey;
-    this.currentView = "conversation";
-    this.readStatus = "";
-    await this.markConversationMessagesRead(conversationKey);
-  }
 
   private async markConversationMessagesRead(key: string): Promise<void> {
     if (this.isClearingData || this.isMarkingMessagesRead) return;
@@ -3557,6 +3573,49 @@ function readMessengerView(state: unknown): MessengerView | null {
     view === "settings"
     ? view
     : null;
+}
+
+function readMessengerRoute(url: URL): {
+  view: MessengerView;
+  username: string | null;
+  conversationKey: string | null;
+} {
+  if (url.searchParams.has("settings")) {
+    return { view: "settings", username: null, conversationKey: null };
+  }
+
+  const username = url.searchParams.get("conversation")?.trim() ?? "";
+  if (username) {
+    return {
+      view: "conversation",
+      username,
+      conversationKey: `peer:${username}`,
+    };
+  }
+
+  return { view: "contacts", username: null, conversationKey: null };
+}
+
+function updateMessengerUrl(
+  url: URL,
+  view: MessengerView,
+  username: string | null,
+): URL {
+  const searchParams = new URLSearchParams(url.search);
+  searchParams.delete("settings");
+  searchParams.delete("conversation");
+  if (view === "conversation" && username) {
+    searchParams.set("conversation", username);
+  }
+
+  const search = searchParams.toString();
+  url.search =
+    view === "settings"
+      ? `${search ? `?${search}&` : "?"}settings`
+      : search
+        ? `?${search}`
+        : "";
+  return url;
 }
 
 function isToastProgress(message: string): boolean {

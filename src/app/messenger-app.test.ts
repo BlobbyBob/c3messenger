@@ -20,7 +20,7 @@ import {
 describe("40C3 Messenger shell", () => {
   afterEach(() => {
     document.body.replaceChildren();
-    window.history.replaceState({}, "", window.location.href);
+    window.history.replaceState({}, "", "/");
     setNavigatorOnline(true);
   });
 
@@ -1204,6 +1204,92 @@ describe("40C3 Messenger shell", () => {
     ).not.toBeNull();
   });
 
+  it("tracks and restores the Settings view in the URL", async () => {
+    window.history.replaceState({}, "", "/?settings");
+    const app = document.createElement("messenger-app");
+    document.body.append(app);
+
+    await waitForMainHeading(app, "Settings");
+    expect(window.location.search).toBe("?settings");
+
+    app.shadowRoot
+      ?.querySelector<HTMLButtonElement>(
+        'nav[aria-label="Primary"] button[aria-label="Settings"]',
+      )
+      ?.click();
+    await waitForMainHeading(app, "Contacts");
+    expect(window.location.search).toBe("");
+
+    app.shadowRoot
+      ?.querySelector<HTMLButtonElement>(
+        'nav[aria-label="Primary"] button[aria-label="Settings"]',
+      )
+      ?.click();
+    await waitForMainHeading(app, "Settings");
+    expect(window.location.search).toBe("?settings");
+
+    document.body.replaceChildren();
+    const reloadedApp = document.createElement("messenger-app");
+    document.body.append(reloadedApp);
+    await waitForMainHeading(reloadedApp, "Settings");
+    expect(window.location.search).toBe("?settings");
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("tracks and restores the open Direct conversation in the URL", async () => {
+    window.history.replaceState({}, "", "/");
+    const messageStore = createBrowserMessageStore({
+      databaseName: `40c3-messenger-conversation-route-${crypto.randomUUID()}`,
+    });
+    await messageStore.save({
+      messages: [
+        {
+          ...createMessage(
+            "conversation-route-message",
+            "lin",
+            "ada",
+            "2026-12-22T06:00:00Z",
+            "A message from Lin",
+            "A saved conversation",
+          ),
+          direction: "received",
+          read: true,
+        },
+      ],
+      username: "ada",
+      nicknames: {},
+      page: 1,
+      pageSize: 25,
+      total: 1,
+    });
+    const app = document.createElement("messenger-app");
+    app.messageStore = messageStore;
+    document.body.append(app);
+    await waitForSelector(
+      app,
+      'button[aria-label="Open conversation with lin"]',
+    );
+
+    app.shadowRoot
+      ?.querySelector<HTMLButtonElement>(
+        'button[aria-label="Open conversation with lin"]',
+      )
+      ?.click();
+    await waitForMainHeading(app, "Conversation");
+    expect(window.location.search).toBe("?conversation=lin");
+
+    document.body.replaceChildren();
+    const reloadedApp = document.createElement("messenger-app");
+    reloadedApp.messageStore = messageStore;
+    document.body.append(reloadedApp);
+    await waitForMainHeading(reloadedApp, "Conversation");
+    expect(reloadedApp.shadowRoot?.querySelector("h2")?.textContent?.trim()).toBe(
+      "lin",
+    );
+    expect(window.location.search).toBe("?conversation=lin");
+    window.history.replaceState({}, "", "/");
+  });
+
   it("opens the Direct conversation requested by a notification URL", async () => {
     const databaseName = `40c3-messenger-notification-route-${crypto.randomUUID()}`;
     const tokenStore = createBrowserTokenStore({ databaseName });
@@ -1270,8 +1356,8 @@ describe("40C3 Messenger shell", () => {
       "lin",
     );
     expect(markedMessageIds).toEqual([unreadMessageId]);
-    expect(new URL(window.location.href).searchParams.has("conversation")).toBe(
-      false,
+    expect(new URL(window.location.href).searchParams.get("conversation")).toBe(
+      "lin",
     );
     window.history.back();
     await waitForMainHeading(app, "Contacts");
@@ -3096,8 +3182,7 @@ describe("40C3 Messenger shell", () => {
 
     const resumedPage = createApp();
     document.body.append(resumedPage);
-    await startNewDirectConversation(resumedPage);
-    await waitForText(resumedPage, "Conversation");
+    await waitForMainHeading(resumedPage, "Conversation");
     const restoredRecipient =
       resumedPage.shadowRoot?.querySelector<HTMLInputElement>(
         'input[name="recipient_username"]',
@@ -3136,6 +3221,7 @@ describe("40C3 Messenger shell", () => {
     document.body.append(reloadedPage);
     await waitForText(reloadedPage, "A Message composed offline");
     await waitForText(reloadedPage, "Queued");
+    await waitForMainHeading(reloadedPage, "Conversation");
     expect(sendCount).toBe(0);
     expect(
       reloadedPage.shadowRoot?.querySelector(
@@ -3146,11 +3232,6 @@ describe("40C3 Messenger shell", () => {
     online = true;
     setNavigatorOnline(true);
     window.dispatchEvent(new Event("online"));
-    const openConversation = await waitForSelector<HTMLButtonElement>(
-      reloadedPage,
-      'button[aria-label="Open conversation with lin"]',
-    );
-    openConversation.click();
     await waitForText(reloadedPage, "Message sent to lin.");
     await showView(reloadedPage, "Contacts");
     const contact = await waitForSelector<HTMLLIElement>(
@@ -3656,6 +3737,12 @@ async function showView(
   view: "Contacts" | "Settings",
 ): Promise<void> {
   await app.updateComplete;
+  const url = new URL(window.location.href);
+  if (url.searchParams.has("settings")) {
+    await waitForMainHeading(app, "Settings");
+  } else if (url.searchParams.get("conversation")) {
+    await waitForMainHeading(app, "Conversation");
+  }
   const heading = () =>
     app.shadowRoot?.querySelector("main h1")?.textContent?.trim();
   if (view === "Settings") {
