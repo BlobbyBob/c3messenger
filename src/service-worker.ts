@@ -13,6 +13,10 @@ import {
   type MessageNotificationCursor,
   type PushNotificationPreferencesStore,
 } from "./push-notification-preferences";
+import {
+  createMessageNotificationCursor,
+  listUnreadReceivedMessages,
+} from "./push-notification-preview";
 import { isRecord } from "./guards";
 import {
   newMessagesNotificationBody,
@@ -167,31 +171,14 @@ async function showClientFetchedPreviews(
   if (!token) return "generic";
   throwIfAborted(signal);
 
-  const options = {
-    direction: "received",
-    read: false,
-    pageSize: 100,
-    signal,
-  } as const;
-  const firstPage = await dependencies.messageClient.listMessages(
+  const messages = await listUnreadReceivedMessages(
     token,
-    1,
-    options,
+    dependencies.messageClient,
+    signal,
   );
-  const pages = [firstPage];
-  const totalPages = Math.ceil(
-    firstPage.pagination.total / firstPage.pagination.pageSize,
-  );
-  for (let page = 2; page <= totalPages; page += 1) {
-    throwIfAborted(signal);
-    pages.push(
-      await dependencies.messageClient.listMessages(token, page, options),
-    );
-  }
-  throwIfAborted(signal);
   const messagesByUsername = new Map<string, C3Message[]>();
   let unreadMessageWithoutSender = false;
-  for (const message of pages.flatMap(({ data }) => data)) {
+  for (const message of messages) {
     if (message.read !== false) continue;
     const username = message.sender?.username;
     if (!username) {
@@ -226,7 +213,7 @@ async function showClientFetchedPreviews(
       {
         username,
         messages: newMessages,
-        cursor: nextMessageCursor(newMessages, cursor),
+        cursor: createMessageNotificationCursor(newMessages, cursor),
       },
     ];
   });
@@ -274,25 +261,6 @@ function isNewNotificationMessage(
   if (timestamp > cursor.timestamp) return true;
   if (timestamp < cursor.timestamp || message.id === null) return false;
   return !cursor.messageIds.includes(message.id);
-}
-
-function nextMessageCursor(
-  messages: C3Message[],
-  previous: MessageNotificationCursor | null,
-): MessageNotificationCursor {
-  const latestTimestamp = Math.max(
-    ...messages.map((message) => Date.parse(message.timestamp)),
-  );
-  const previousIds =
-    previous?.timestamp === latestTimestamp ? previous.messageIds : [];
-  const messageIds = messages
-    .filter((message) => Date.parse(message.timestamp) === latestTimestamp)
-    .map((message) => message.id)
-    .filter((id): id is string => id !== null);
-  return {
-    timestamp: latestTimestamp,
-    messageIds: [...new Set([...previousIds, ...messageIds])],
-  };
 }
 
 function latestMessageFirst(messages: C3Message[]): C3Message[] {

@@ -99,13 +99,70 @@ describe("40C3 Messenger shell", () => {
 
   it("lets a participant enable previews and persists the setting across reloads", async () => {
     const databaseName = `40c3-messenger-preview-setting-test-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
     const preferences = createBrowserPushNotificationPreferencesStore({
-      databaseName,
+      databaseName: `${databaseName}-notifications`,
     });
-    const app = document.createElement("messenger-app");
-    app.notificationPreferencesStore = preferences;
+    const historicalMessageId = "1b7f96c3-d742-4706-873a-e67a473f179f";
+    const historicalMessage = {
+      id: historicalMessageId,
+      timestamp: "2026-12-22T05:00:00Z",
+      subject: "Earlier message",
+      body: "Already unread before previews are enabled",
+      sender: { username: "lin" },
+      recipient: { username: "ada" },
+      read: false,
+    };
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.pathname.endsWith("/messages/") && url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        if (url.pathname.endsWith("/messages/") && url.searchParams.has("read")) {
+          return Response.json({
+            data: [historicalMessage],
+            pagination: { page_size: 100, page: 1, total: 1 },
+          });
+        }
+        if (url.pathname.endsWith("/messages/")) {
+          return Response.json({
+            data: [historicalMessage],
+            pagination: { page_size: 25, page: 1, total: 1 },
+          });
+        }
+        return Response.json({
+          methods: ["GET", "POST", "OPTIONS"],
+          can_send: true,
+        });
+      },
+    });
+    const createApp = () => {
+      const app = document.createElement("messenger-app");
+      app.authenticator = createC3Authenticator(transport);
+      app.messageClient = createC3MessageClient(transport);
+      app.tokenStore = createBrowserTokenStore({ databaseName });
+      app.notificationPreferencesStore =
+        createBrowserPushNotificationPreferencesStore({
+          databaseName: `${databaseName}-notifications`,
+        });
+      return app;
+    };
+    const app = createApp();
     document.body.append(app);
 
+    await waitForText(app, "Sending: Available");
     await waitForText(app, "Message previews are disabled.");
     const checkbox = app.shadowRoot?.querySelector<HTMLInputElement>(
       'input[aria-label="Show message previews in notifications"]',
@@ -117,11 +174,13 @@ describe("40C3 Messenger shell", () => {
     checkbox.dispatchEvent(new Event("change", { bubbles: true }));
     await waitForText(app, "Message previews are enabled.");
     await expect(preferences.getPreviewsEnabled()).resolves.toBe(true);
+    await expect(preferences.getMessageCursor("lin")).resolves.toEqual({
+      timestamp: Date.parse(historicalMessage.timestamp),
+      messageIds: [historicalMessageId],
+    });
     app.remove();
 
-    const reloadedApp = document.createElement("messenger-app");
-    reloadedApp.notificationPreferencesStore =
-      createBrowserPushNotificationPreferencesStore({ databaseName });
+    const reloadedApp = createApp();
     document.body.append(reloadedApp);
     await waitForText(reloadedApp, "Message previews are enabled.");
     expect(
@@ -138,6 +197,60 @@ describe("40C3 Messenger shell", () => {
     reloadedCheckbox.checked = false;
     reloadedCheckbox.dispatchEvent(new Event("change", { bubbles: true }));
     await waitForText(reloadedApp, "Message previews are disabled.");
+    await expect(preferences.getPreviewsEnabled()).resolves.toBe(false);
+  });
+
+  it("keeps previews disabled when the initial unread baseline cannot be fetched", async () => {
+    const databaseName = `40c3-messenger-preview-baseline-failure-${crypto.randomUUID()}`;
+    const tokenStore = createBrowserTokenStore({ databaseName });
+    await tokenStore.saveToken("participant-token");
+    const preferences = createBrowserPushNotificationPreferencesStore({
+      databaseName: `${databaseName}-notifications`,
+    });
+    const transport = createC3Transport({
+      baseUrl: "https://api.c3.test/",
+      fetchImpl: async (input, init) => {
+        const url = requestUrlFromInput(input);
+        if (url.pathname.endsWith("/auth/me/")) {
+          return Response.json({ data: { user: { username: "ada" } } });
+        }
+        if (init?.method === "OPTIONS") {
+          return Response.json({
+            methods: ["GET", "POST", "OPTIONS"],
+            can_send: true,
+          });
+        }
+        if (url.searchParams.get("pageSize") === "1") {
+          return emptyMessageListResponse();
+        }
+        if (url.searchParams.has("read")) {
+          return Response.json({ error: "API unavailable." }, { status: 503 });
+        }
+        return emptyMessageListResponse(25);
+      },
+    });
+    const app = document.createElement("messenger-app");
+    app.authenticator = createC3Authenticator(transport);
+    app.messageClient = createC3MessageClient(transport);
+    app.tokenStore = tokenStore;
+    app.notificationPreferencesStore = preferences;
+    document.body.append(app);
+
+    await waitForText(app, "Sending: Available");
+    const checkbox = app.shadowRoot?.querySelector<HTMLInputElement>(
+      'input[aria-label="Show message previews in notifications"]',
+    );
+    expect(checkbox).not.toBeNull();
+    if (!checkbox) return;
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+
+    await waitForText(
+      app,
+      "Notification previews could not be enabled: Messages could not be loaded (HTTP 503).",
+    );
+
+    expect(checkbox.checked).toBe(false);
     await expect(preferences.getPreviewsEnabled()).resolves.toBe(false);
   });
 

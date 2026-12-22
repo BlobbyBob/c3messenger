@@ -24,6 +24,7 @@ import {
   type OutboxMessageStatus,
 } from "./outbox-store";
 import type { PushNotificationPreferencesStore } from "./push-notification-preferences";
+import { establishNotificationPreviewBaseline } from "./push-notification-preview";
 import { isRecord } from "./guards";
 import type {
   PushAccessClient,
@@ -85,6 +86,7 @@ export class MessengerApp extends LitElement {
     isChangingPushAccess: { state: true },
     notificationPreviewsEnabled: { state: true },
     notificationSettingsStatus: { state: true },
+    isSavingNotificationSettings: { state: true },
     authResult: { state: true },
     statusMessage: { state: true },
     messageCache: { state: true },
@@ -397,6 +399,7 @@ export class MessengerApp extends LitElement {
   declare private isChangingPushAccess: boolean;
   declare private notificationPreviewsEnabled: boolean;
   declare private notificationSettingsStatus: string;
+  declare private isSavingNotificationSettings: boolean;
   declare private authResult: C3AuthResult | null;
   declare private statusMessage: string;
   declare private messageCache: MessageCache;
@@ -443,6 +446,7 @@ export class MessengerApp extends LitElement {
     this.isChangingPushAccess = false;
     this.notificationPreviewsEnabled = false;
     this.notificationSettingsStatus = "";
+    this.isSavingNotificationSettings = false;
     this.messagesStatus = "Connect to load recent Messages.";
     this.isLoadingMessages = false;
     this.isSynchronizingMessages = false;
@@ -593,6 +597,14 @@ export class MessengerApp extends LitElement {
       conversations.find(
         ({ key }) => key === this.activeConversationKey,
       ) ?? null;
+    const notificationSettingsMessage =
+      this.notificationSettingsStatus ||
+      (!this.notificationPreferencesStore
+        ? "Notification preview settings are unavailable."
+        : !this.notificationPreviewsEnabled &&
+            !this.authResult?.canReadMessages
+          ? "Connect an account with Message access to enable previews."
+          : "");
 
     return html`
       <a class="skip-link" href="#main-content">Skip to content</a>
@@ -977,7 +989,12 @@ export class MessengerApp extends LitElement {
                 type="checkbox"
                 aria-label="Show message previews in notifications"
                 .checked=${this.notificationPreviewsEnabled}
-                ?disabled=${!this.notificationPreferencesStore}
+                ?disabled=${!this.notificationPreferencesStore ||
+                this.isSavingNotificationSettings ||
+                (!this.notificationPreviewsEnabled &&
+                  (!this.activeToken ||
+                    !this.authResult?.canReadMessages ||
+                    !this.messageClient))}
                 @change=${this.handleNotificationPreviewsChange}
               />
               Show message previews in notifications
@@ -988,10 +1005,7 @@ export class MessengerApp extends LitElement {
               a generic alert.
             </p>
             <p role="status" aria-live="polite" aria-atomic="true">
-              ${this.notificationSettingsStatus ||
-              (this.notificationPreferencesStore
-                ? ""
-                : "Notification preview settings are unavailable.")}
+              ${notificationSettingsMessage}
             </p>
             <p role="status" aria-live="polite" aria-atomic="true">
               ${this.pushAccessStatus ||
@@ -1156,15 +1170,44 @@ export class MessengerApp extends LitElement {
     const enabled = (event.currentTarget as HTMLInputElement).checked;
     const previousValue = this.notificationPreviewsEnabled;
     this.notificationPreviewsEnabled = enabled;
-    this.notificationSettingsStatus = "";
+    this.isSavingNotificationSettings = true;
+    this.notificationSettingsStatus = enabled
+      ? "Preparing notification previews…"
+      : "";
+    const controller = new AbortController();
+    const timeout =
+      enabled
+        ? window.setTimeout(() => controller.abort(), 10_000)
+        : null;
     try {
+      if (enabled) {
+        const token = this.activeToken;
+        if (
+          !token ||
+          !this.messageClient ||
+          !this.authResult?.canReadMessages
+        ) {
+          throw new Error(
+            "Connect to an account with Message access before enabling previews.",
+          );
+        }
+        await establishNotificationPreviewBaseline(
+          token,
+          this.messageClient,
+          preferenceStore,
+          controller.signal,
+        );
+      }
       await preferenceStore.setPreviewsEnabled(enabled);
       this.notificationSettingsStatus = enabled
         ? "Message previews are enabled."
         : "Message previews are disabled.";
     } catch (error) {
       this.notificationPreviewsEnabled = previousValue;
-      this.notificationSettingsStatus = `Notification preferences could not be saved: ${errorMessage(error)}`;
+      this.notificationSettingsStatus = `Notification previews could not be ${enabled ? "enabled" : "disabled"}: ${errorMessage(error)}`;
+    } finally {
+      if (timeout !== null) window.clearTimeout(timeout);
+      this.isSavingNotificationSettings = false;
     }
   };
 
