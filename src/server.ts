@@ -13,6 +13,7 @@ import {
   parsePushTokenEncryptionKey,
 } from "./relay/push-relay";
 import { createPushRelayWorker } from "./relay/push-relay-worker";
+import { createValidatedPushSender } from "./relay/push-relay-network";
 
 const serviceWorkerResponse = await createServiceWorkerResponse();
 const pushRelayApi = await createPushRelayApiFromEnvironment();
@@ -155,11 +156,12 @@ async function createPushRelayApiFromEnvironment(): Promise<
       ? createPushRelayWorker({
           store,
           messageClient,
-          pushSender: {
-            async send(subscription, payload) {
-              await webpush.sendNotification(subscription, payload);
-            },
-          },
+          pushSender: createValidatedPushSender({
+            blockedCidrs: (Bun.env.PUSH_RELAY_BLOCKED_CIDRS ?? "")
+              .split(",")
+              .map((cidr) => cidr.trim())
+              .filter(Boolean),
+          }),
         })
       : undefined;
   pushWorker?.start();

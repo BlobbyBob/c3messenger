@@ -15,6 +15,8 @@ messenger UI. Configure the relay with:
   only by the relay to send Web Push.
 - `PUSH_VAPID_SUBJECT`: a `mailto:` address or HTTPS URL identifying the VAPID
   sender.
+- `PUSH_RELAY_BLOCKED_CIDRS` (optional): comma-separated IPv4 or IPv6 CIDRs
+  for additional locally routed networks the relay must not contact.
 
 Keep the encryption and VAPID private keys outside the repository. The three
 VAPID settings must be configured together.
@@ -29,6 +31,13 @@ each enrolled token about every 2.5 minutes with jitter, establishes a baseline
 when the first device enrolls, and backs off after errors. Push payloads contain
 only a generic new-message marker; message contents are read transiently and
 never persisted by the relay. Expose the service through HTTPS in deployments.
+Each webhook delivery resolves its hostname (IP literals are checked directly)
+and rejects non-public or configured blocked addresses before connecting. DNS
+results are validated by the HTTPS agent used for the connection and are not
+persisted; each delivery resolves again. Configure
+`PUSH_RELAY_BLOCKED_CIDRS` for organization-specific internal prefixes. Use
+network egress controls as defense in depth for networks that route public
+address space internally.
 
 Changing the encryption key without re-encrypting the database makes stored
 tokens unreadable. Keep the key stable for the lifetime of the database.
