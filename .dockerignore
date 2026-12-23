@@ -1,0 +1,11 @@
+.git
+.github
+.agents
+.idea
+node_modules
+dist
+data
+coverage
+.scratch
+docs
+40c3-styleguide-full-latest
